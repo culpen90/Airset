@@ -501,7 +501,7 @@ def discover(song):
         for candidate in ranked:
             candidate.update(reference)
     ranked.sort(key=lambda c: (-c["qualityScore"], c["provider"], c["id"]))
-    return ranked, _summarize(errors)
+    return ranked, list(errors)
 
 
 def _reason(error):

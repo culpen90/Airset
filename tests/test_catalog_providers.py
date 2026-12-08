@@ -54,7 +54,7 @@ class ProviderTests(unittest.TestCase):
             return entries if provider == "youtube" else []
         with patch.object(p, "_search", side_effect=search):
             with patch.object(p, "_inspect", side_effect=p.LookupFailed("network connection failed")):
-                self.assertEqual(p.discover(SONG), ([], ["youtube inspection: network connection failed (2 attempts)"]))
+                self.assertEqual(p.discover(SONG), ([], ["youtube inspection: network connection failed"]))
             with patch.object(p, "_inspect", side_effect=p.UploadUnavailable("private upload")):
                 with redirect_stdout(io.StringIO()) as log:
                     self.assertEqual(p.discover(SONG), ([], []))
