@@ -1,5 +1,6 @@
 """Discover and compare publicly playable videos for a Discogs recording."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from html.parser import HTMLParser
@@ -9,6 +10,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 import unicodedata
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -32,6 +35,58 @@ class LookupFailed(Exception):
     """A provider could not be searched or a matching upload could not be inspected."""
 
 
+class UploadUnavailable(LookupFailed):
+    """This upload explicitly cannot be played publicly."""
+
+
+class RunnerLimited(LookupFailed):
+    """The provider explicitly challenged or rate-limited this worker."""
+
+
+_youtube_lock = threading.Lock()
+_youtube_pause = (0, "")
+
+
+def _extract_error(stderr, youtube):
+    # Only return our own labels and a three-digit status. Provider output can
+    # include signed URLs, headers, arbitrary titles, filesystem paths or tokens.
+    message = stderr.decode("utf-8", "replace").casefold().replace("’", "'")
+    if youtube and re.search(r"sign in to confirm (?:that )?you(?:'re| are) not a bot", message):
+        return RunnerLimited("runner sign-in bot check; cooling down")
+    status = re.search(r"\bhttp(?: error)?\s*[: ]\s*([1-5][0-9]{2})\b", message)
+    if youtube and re.search(r"\bhttp(?: error)?\s*[: ]\s*429\b", message):
+        return RunnerLimited("runner rate limited (HTTP 429); cooling down")
+    if re.search(r"private video|(?:video|recording) is private", message):
+        return UploadUnavailable("private upload")
+    if re.search(r"has been (?:removed|deleted|taken down)|(?:video|upload) (?:was deleted|does not exist)"
+                 r"|account associated with this video has been terminated", message):
+        return UploadUnavailable("removed upload")
+    if re.search(r"not available in your country|blocked (?:in|it in) your country", message):
+        return UploadUnavailable("unavailable in worker region")
+    if re.search(r"sign in to confirm your age|members.only (?:content|video)|only available to members"
+                 r"|join this channel to get access|password.protected", message):
+        return UploadUnavailable("restricted upload")
+    if "no supported javascript runtime" in message:
+        return LookupFailed("compatible JavaScript runtime missing")
+    if re.search(r"challenge solv(?:er|ing).*?(?:failed|unavailable|missing)|"
+                 r"(?:signature|nsig) extraction failed|no challenge solver scripts", message):
+        return LookupFailed("JavaScript player challenge failed")
+    if status:
+        return LookupFailed("HTTP " + status[1])
+    if re.search(r"timed out|connection reset|temporary failure in name resolution"
+                 r"|unable to resolve|network is unreachable", message):
+        return LookupFailed("network connection failed")
+    if "po token" in message and re.search(r"format[s]?.*require|no video formats", message):
+        return LookupFailed("provider requires an additional playback token")
+    if re.search(r"requested format is not available|no video formats|only images are available", message):
+        return LookupFailed("no playable formats returned")
+    if "not available" in message or "video unavailable" in message:
+        return LookupFailed("provider reports video unavailable (cause unspecified)")
+    if re.search(r"unable to extract|unable to parse|invalid json", message):
+        return LookupFailed("could not parse provider response")
+    return LookupFailed("unclassified extractor error")
+
+
 def _read(url, headers=None):
     request = Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     with urlopen(request, timeout=10) as response:
@@ -42,18 +97,35 @@ def _read(url, headers=None):
 
 
 def _extract(*args):
-    runtime = ["--js-runtimes", "node"] if not shutil.which("deno") and shutil.which("node") else []
+    global _youtube_pause
+    youtube = args[-1].startswith((WATCH["youtube"], "ytsearch"))
+    if not youtube:
+        return _run_extract(args, False)
+    # Serialize YouTube requests so one confirmed runner block also covers queued
+    # uploads and subsequent songs. Other providers have independent inspection jobs.
+    with _youtube_lock:
+        until, reason = _youtube_pause
+        if time.monotonic() < until:
+            raise RunnerLimited(reason)
+        try:
+            return _run_extract(args, True)
+        except RunnerLimited as error:
+            _youtube_pause = (time.monotonic() + 90, str(error))
+            raise
+
+
+def _run_extract(args, youtube):
+    # yt-dlp enables Deno by default. Let its version checks also consider Node
+    # when the default runtime exists but is too old.
+    runtime = ["--js-runtimes", "node"] if youtube and shutil.which("node") else []
     process = subprocess.run(
-        ["yt-dlp", "--ignore-config", "--no-warnings", "--no-playlist", "--skip-download",
+        ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download",
          "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
          "--dump-single-json", *runtime, *args],
         capture_output=True, timeout=35, check=False,
     )
     if process.returncode:
-        # Diagnostics may include expiring media URLs. Keep the report durable.
-        status = re.search(rb"HTTP Error ([0-9]{3})", process.stderr)
-        message = "HTTP " + status[1].decode() if status else "stream extractor failed"
-        raise LookupFailed(message)
+        raise _extract_error(process.stderr, youtube)
     result = json.loads(process.stdout)
     if not isinstance(result, dict):
         raise LookupFailed("stream extractor returned no metadata")
@@ -190,6 +262,18 @@ def _matches(song, title, channel="", track="", artist="", duration=0, prelimina
         return False
     labels = labels.replace(" " + wanted + " ", " ", 1)
     labels = labels.replace(" " + artist_name + " ", " ", 1)
+    # MusicBrainz often keeps the studio title and puts the edition in a
+    # separate disambiguation field. Require it in the upload's own metadata.
+    edition = _words(song.get("recordingDisambiguation"))
+    markers = [mark for mark in ("live", "remix", "instrumental", "acoustic", "karaoke", "demo",
+                                 "radio edit", "extended mix")
+               if _phrase(edition, mark) and not _phrase(wanted, mark)]
+    if markers:
+        version_words = set((title_words + " " + _words(track)).split())
+        significant = set(edition.split()) - {"the", "a", "in", "on", "at", "version", "recording"}
+        if not significant.issubset(version_words):
+            return False
+        labels = " " + " ".join(word for word in labels.split() if word not in edition.split()) + " "
     if re.search(r"\b(?:audio|lyric[s]?|karaoke|reaction|tutorial|cover|remix|mix|live|"
                  r"instrumental|acoustic|visuali[sz]er|mashup|sped up|slowed|album|teaser|trailer)\b", labels):
         return False
@@ -334,7 +418,10 @@ def _reference(song, entries):
         if not entry or entry["provider"] != "youtube" or not _reference_match(
                 song, entry["title"], entry["artist"], entry["duration"]):
             continue
-        source = _extract("--", WATCH["youtube"] + entry["id"])
+        try:
+            source = _extract("--", WATCH["youtube"] + entry["id"])
+        except UploadUnavailable:
+            continue
         if str(source.get("id")) == entry["id"] and _reference_match(
                 song, source.get("title"), source.get("channel"), source.get("duration")):
             audio = _audio_formats(source)
@@ -344,17 +431,45 @@ def _reference(song, entries):
     return {}
 
 
+LOOKUP_ERRORS = (LookupFailed, OSError, ValueError, KeyError, subprocess.TimeoutExpired)
+
+
+def _inspect_provider(song, provider, entries):
+    candidates = []
+    errors, unavailable = Counter(), Counter()
+    for entry in entries:
+        try:
+            item = _inspect(song, entry)
+            if item:
+                candidates.append(item)
+        except UploadUnavailable as error:
+            unavailable[f"{provider}: {_reason(error)}"] += 1
+        except RunnerLimited as error:
+            errors[f"{provider}: {_reason(error)}"] += 1
+            break
+        except LOOKUP_ERRORS as error:
+            errors[f"{provider} inspection: {_reason(error)}"] += 1
+    return candidates, errors, unavailable
+
+
+def _summarize(counts):
+    return [label if count == 1 else f"{label} ({count} attempts)" for label, count in counts.items()]
+
+
 def discover(song):
     """Return (quality-ranked candidates, incomplete lookups). Never persist audioUrl/headers."""
-    errors = []
+    errors = Counter()
+    unavailable = Counter()
     sources = list(_hints(song))
     with ThreadPoolExecutor(max_workers=3) as pool:
         searches = {provider: pool.submit(_search, provider, song) for provider in WATCH}
         for provider, future in searches.items():
             try:
                 sources.extend(future.result())
-            except (LookupFailed, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-                errors.append(f"{provider} search: {_reason(error)}")
+            except RunnerLimited as error:
+                errors[f"{provider}: {_reason(error)}"] = 1
+            except LOOKUP_ERRORS as error:
+                errors[f"{provider} search: {_reason(error)}"] += 1
 
         entries = {}
         for entry in sources:
@@ -364,24 +479,26 @@ def discover(song):
             # A release can attach many user-added videos. Bound each service's work.
             if key in entries or sum(provider == key[0] for provider, _ in entries) < LIMIT * 2:
                 entries[key] = entry
-        inspections = {key: pool.submit(_inspect, song, entry) for key, entry in entries.items()}
+        inspections = [pool.submit(_inspect_provider, song, provider,
+                                   [e for e in entries.values() if e["provider"] == provider]) for provider in WATCH]
         ranked = []
-        for (provider, identifier), future in inspections.items():
-            try:
-                candidate = future.result()
-                if candidate:
-                    ranked.append(candidate)
-            except (LookupFailed, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-                errors.append(f"{provider}/{identifier}: {_reason(error)}")
+        for future in inspections:
+            candidates, incomplete, skipped = future.result()
+            ranked.extend(candidates)
+            # A cooldown may be observed during both search and inspection.
+            errors |= incomplete
+            unavailable.update(skipped)
+    if unavailable:
+        print("Skipped uploads:", ", ".join(_summarize(unavailable)), flush=True)
     if ranked:
         try:
             reference = _reference(song, sources)
-        except (LookupFailed, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        except LOOKUP_ERRORS:
             reference = {}
         for candidate in ranked:
             candidate.update(reference)
     ranked.sort(key=lambda c: (-c["qualityScore"], c["provider"], c["id"]))
-    return ranked, errors
+    return ranked, _summarize(errors)
 
 
 def _reason(error):
@@ -390,5 +507,7 @@ def _reason(error):
     if hasattr(error, "code"):
         return "HTTP " + str(error.code)
     if isinstance(error, FileNotFoundError):
-        return "missing executable " + str(error.filename)
+        return "missing worker executable"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "provider lookup timed out"
     return type(error).__name__
