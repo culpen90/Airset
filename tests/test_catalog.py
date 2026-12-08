@@ -67,3 +67,29 @@ class CatalogTests(unittest.TestCase):
             self.assertNotIn("temporary-", json.dumps(row))
             self.assertEqual(json.loads((root / "matches.json").read_text()), [])
             self.assertEqual(row["proposal"]["musicSegments"], [[5.2, 99], [110, 194]])
+
+class FeedTests(unittest.TestCase):
+    def test_random_draws_share_one_page_and_skip_processed_keys(self):
+        from unittest.mock import patch
+        from catalog_worker.discogs import RandomFeed
+        batch = {"rows": [{"row": release(i + 1, f"Track {i}")} for i in range(8)]}
+        with patch("catalog_worker.discogs.read_rows", side_effect=[{"num_rows_total": 8}, batch]) as read:
+            feed, seen = RandomFeed(), set()
+            for _ in range(8):
+                song = feed.draw(seen)
+                self.assertNotIn(song["songKey"], seen)
+                seen.add(song["songKey"])
+        self.assertEqual(read.call_count, 2)
+
+    def test_rate_limit_survives_a_fresh_worker(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from catalog_worker.discogs import FeedRateLimit
+        from catalog_worker.__main__ import batch
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp))
+            with patch("catalog_worker.__main__.RandomFeed.draw", side_effect=FeedRateLimit(900)) as draw:
+                batch(db, SimpleNamespace(count=1, seconds=3))
+                batch(Database(Path(tmp)), SimpleNamespace(count=1, seconds=3))
+            self.assertEqual(draw.call_count, 1)
+            self.assertTrue((db.root / "feed.json").is_file())

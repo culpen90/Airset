@@ -1,12 +1,13 @@
 """Run one bounded catalog batch from the repository root."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import time
 
 from . import reviews
-from .database import Database, encode, exclusive
-from .discogs import RandomFeed
+from .database import Database, encode, exclusive, write
+from .discogs import FeedRateLimit, RandomFeed
 
 
 def proposal(song, candidate, analysis, lookup_errors):
@@ -59,13 +60,28 @@ def batch(db, args):
     from .providers import discover
     from .segments import detect_segments
     feed = RandomFeed()
+    cooldown = db.root / "feed.json"
+    resume = json.loads(cooldown.read_text()).get("retryAfter", 0) if cooldown.exists() else 0
+    # Final interrupted attempts are terminal once their lease expires.
+    for key, row in list(db.records.items()):
+        if row["status"] == "deferred" and row["attempts"] >= 3 and row["retryAfter"] <= time.time():
+            song = row["song"]
+            db.save(key, status="unavailable", discogsUrl=song["discogsUrl"], artist=song["artist"], title=song["title"])
     deadline = time.monotonic() + args.seconds
     for _ in range(args.count):
         if time.monotonic() >= deadline:
             break
         due = next((r for r in db.records.values() if r["status"] == "deferred"
                     and r["retryAfter"] <= time.time() and r["attempts"] < 3), None)
-        song = due["song"] if due else feed.draw(db.records)
+        if not due and time.time() < resume:
+            print("Feed cooldown in effect. The next eligible batch will resume.", flush=True)
+            break
+        try:
+            song = due["song"] if due else feed.draw(db.records)
+        except FeedRateLimit as limit:
+            write(cooldown, encode({"retryAfter": int(time.time()) + limit.delay}) + "\n")
+            print(f"{limit} Saved this batch for the next run.", flush=True)
+            break
         if not song:
             print("No fresh track in this draw.", flush=True)
             break

@@ -1,9 +1,12 @@
 """Draw tracks from the public release dump, one random release then one track."""
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import random
 import re
 import unicodedata
+import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -14,8 +17,28 @@ DATASET = {"dataset": "tompipe/discogs", "config": "releases_full", "split": "tr
 def read_rows(offset, length):
     url = ROWS + "?" + urlencode(dict(DATASET, offset=offset, length=length))
     request = Request(url, headers={"User-Agent": "AirsetCatalog/1.1 (+https://github.com/culpen90/Airset)"})
-    with urlopen(request, timeout=20) as response:
-        return json.load(response)
+    try:
+        with urlopen(request, timeout=20) as response:
+            return json.load(response)
+    except HTTPError as error:
+        if error.code != 429:
+            raise
+        # Both delta seconds and an HTTP date are valid Retry-After values.
+        retry = error.headers.get("Retry-After", "")
+        try:
+            wait = int(retry)
+        except ValueError:
+            try:
+                wait = int(parsedate_to_datetime(retry).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError):
+                wait = 300
+        raise FeedRateLimit(max(1, wait)) from error
+
+
+class FeedRateLimit(Exception):
+    def __init__(self, delay):
+        self.delay = delay
+        super().__init__(f"Discogs dump mirror requested a {delay}s cooldown.")
 
 
 def seconds(value):
@@ -55,16 +78,25 @@ def tracks(release):
 class RandomFeed:
     def __init__(self):
         self.count = None
+        self.buffer = []
 
     def draw(self, known):
         if self.count is None:
             self.count = read_rows(0, 0)["num_rows_total"]
-        for _ in range(12):
-            page = read_rows(random.randrange(self.count), 1)
-            for row in page["rows"]:
+        # One HTTP request fills several draws. Shuffle the releases within each
+        # randomly located page and take at most one song per release.
+        for _ in range(6):
+            while self.buffer:
+                row = self.buffer.pop()
                 if row.get("truncated_cells"):
                     continue
                 choices = [song for song in tracks(row["row"]) if song["songKey"] not in known]
                 if choices:
                     return random.choice(choices)
+            length = min(8, self.count)
+            if not length:
+                return None
+            offset = random.randrange(self.count - length + 1)
+            self.buffer = list(read_rows(offset, length)["rows"])
+            random.shuffle(self.buffer)
         return None
