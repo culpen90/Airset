@@ -48,6 +48,10 @@
 .review-preview audio { width: 100%; }
 .preview-status:empty { display: none; }
 .review-decision { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
+.review-forms { margin-top: 18px; overflow-wrap: anywhere; }
+.review-forms summary { cursor: pointer; font-weight: 600; }
+.review-forms ul { list-style: none; margin: 0; padding: 0; }
+.review-forms li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .review-rank progress { width: 100%; accent-color: #64794c; }
 .review-rank ol { padding-left: 24px; margin: 15px 0 0; }
 .review-rank li { padding: 7px 0 7px 3px; border-top: 1px solid var(--line); font-size: 13px; }

@@ -8,8 +8,37 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
   const percent = (s) => Number.isFinite(s) && s >= 0 && s <= 1 ? Math.round(s * 100) + '%' : 'Unavailable';
+  const formPrefix = 'airset.reviewForm.';
+  const sessionForms = new Set();
   let root, request, controller;
-  let queue = [], leaderboard = [], index = 0, previewToken = 0;
+  let pending = null, queue = [], opened = [], leaderboard = [], index = 0, previewToken = 0;
+  let lastFormClick = -Infinity;
+
+  function formOpened(id) {
+    if (sessionForms.has(id)) return true;
+    try { return window.localStorage.getItem(formPrefix + id) === '1'; }
+    catch { return false; }
+  }
+
+  function markForm(id, isOpen) {
+    if (isOpen) sessionForms.add(id);
+    else sessionForms.delete(id);
+    try {
+      if (isOpen) window.localStorage.setItem(formPrefix + id, '1');
+      else window.localStorage.removeItem(formPrefix + id);
+    } catch { /* The current session can still advance when storage is unavailable. */ }
+  }
+
+  function updateQueue(selectedId) {
+    queue = [];
+    opened = [];
+    for (const row of pending || []) {
+      if (formOpened(row.reviewId)) opened.push(row);
+      else queue.push(row);
+    }
+    const selected = queue.findIndex(row => row.reviewId === selectedId);
+    index = selected >= 0 ? selected : Math.max(0, Math.min(index, queue.length - 1));
+  }
 
   function issueLink(row, decision) {
     const link = new URL('https://github.com/culpen90/Airset/issues/new');
@@ -153,7 +182,8 @@
     const seconds = songs.length(row);
     const release = releaseLink(row.discogsUrl);
     const link = (decision, title) => '<a class="review-btn' + (decision === 'approve' ? ' positive' : '') +
-      '" data-review="submit" href="' + esc(issueLink(row, decision)) + '" target="_blank" rel="noopener">' + title + '</a>';
+      '" data-review="submit" data-id="' + row.reviewId + '" href="' + esc(issueLink(row, decision)) +
+      '" target="_blank" rel="noopener">' + title + '</a>';
     return '<section class="review-card" aria-label="Pending song">' +
       '<div class="review-pager"><span>Song ' + (index + 1) + ' of ' + queue.length + '</span><div>' +
       '<button data-review="previous"' + (index === 0 ? ' disabled' : '') + '>Previous</button>' +
@@ -180,9 +210,24 @@
       '<button class="review-btn" data-review="stop" hidden>Stop preview</button></div>' +
       '<div class="review-preview" hidden></div><p class="preview-status" role="status"></p>' +
       '<div class="review-decision"><h3>Record your decision</h3><p class="review-detail">' +
-      'Approve when the song, video and cuts match. Each decision opens a public GitHub issue. ' +
-      'Mark the listening checkbox before submitting.</p><div class="review-actions">' +
+      'Approve when the song, video and cuts match. Finish on GitHub by checking the listening box and submitting the issue.' +
+      '</p><div class="review-actions">' +
       link('approve', 'Approve') + link('reject', 'Reject') + '</div></div></section>';
+  }
+
+  function openedForms() {
+    if (!opened.length) return '';
+    return '<details class="review-forms"><summary>Opened review forms (' + opened.length + ')</summary>' +
+      '<p class="review-detail">Submit once on GitHub to record your review. If you closed a form before submitting, return the song to your queue.</p><ul>' +
+      opened.map(row => '<li><span>' + esc(row.title) + ' · ' + esc(row.artist) + '</span> ' +
+        '<button class="review-btn" data-review="restore" data-id="' + row.reviewId + '">Return to queue</button></li>').join('') +
+      '</ul></details>';
+  }
+
+  function focusCard() {
+    const heading = root.querySelector('.review-card h2');
+    heading?.setAttribute('tabindex', '-1');
+    (heading || root.querySelector('.review-forms summary'))?.focus();
   }
   function rankings() {
     if (leaderboard === null) return '<p>Scores could not load.</p>';
@@ -196,11 +241,12 @@
   }
   function paint() {
     let card;
-    if (queue === null) card = '<p>Could not load the review queue. Check your connection and refresh.</p>';
+    if (pending === null) card = '<p>Could not load the review queue. Check your connection and refresh.</p>';
+    else if (!queue.length && opened.length) card = '<p>You’ve opened a review form for every song in this batch.</p>';
     else if (!queue.length) card = '<p>All caught up. New song matches will appear here for review.</p>';
     else card = reviewCard();
     root.innerHTML = '<div class="review-heading"><h1>Review</h1><button class="review-btn" data-review="refresh">Refresh</button></div>' +
-      '<div class="review-layout"><div>' + card + '</div><aside class="review-rank"><h2>Leaderboard</h2>' +
+      '<div class="review-layout"><div>' + card + openedForms() + '</div><aside class="review-rank"><h2>Leaderboard</h2>' +
       '<p>Earn 10 points for each approval or rejection recorded under your GitHub account.</p>' +
       rankings() + '</aside></div>';
   }
@@ -215,7 +261,8 @@
     stopPreview();
     request?.abort();
     const active = request = new AbortController();
-    index = 0;
+    const selectedId = queue[index]?.reviewId;
+    pending = null;
     root.innerHTML = '<h1>Review</h1><p role="status">Loading the review queue and scores…</p>';
     if (navigator.onLine === false) {
       root.innerHTML = '<h1>Review</h1><p role="status">Connect to the internet to review songs and see scores.</p>' +
@@ -232,7 +279,8 @@
         }).sort((a, b) => b.reviews - a.reviews || a.login.localeCompare(b.login))),
       ]);
       if (request !== active || !root) return;
-      queue = tracks.status === 'fulfilled' ? tracks.value : null;
+      pending = tracks.status === 'fulfilled' ? tracks.value : null;
+      updateQueue(selectedId);
       leaderboard = ranks.status === 'fulfilled' ? ranks.value : null;
       paint();
     } finally { clearTimeout(timer); }
@@ -246,14 +294,51 @@
         stopPreview();
         index += target.dataset.review === 'next' ? 1 : -1;
         paint();
-        root.querySelector('.review-card h2').setAttribute('tabindex', '-1');
-        root.querySelector('.review-card h2').focus();
+        focusCard();
         break;
-      case 'stop': case 'submit': stopPreview(); break;
+      case 'submit': {
+        const id = target.dataset.id;
+        // Repainting can put the next song's Approve button under a second tap.
+        if (!pending || id !== queue[index]?.reviewId || formOpened(id) ||
+            event.detail > 1 || event.timeStamp - lastFormClick < 650) {
+          event.preventDefault();
+          break;
+        }
+        if (Number.isFinite(event.timeStamp)) lastFormClick = event.timeStamp;
+        // Keep the anchor's normal user-initiated navigation for the native hosts.
+        stopPreview();
+        markForm(id, true);
+        updateQueue();
+        paint();
+        focusCard();
+        break;
+      }
+      case 'restore': {
+        const id = target.dataset.id;
+        if (!opened.some(row => row.reviewId === id)) break;
+        stopPreview();
+        lastFormClick = -Infinity;
+        markForm(id, false);
+        updateQueue(id);
+        paint();
+        focusCard();
+        break;
+      }
+      case 'stop': stopPreview(); break;
       case 'source': stopPreview(); window.airsetPauseForReview?.(); break;
       case 'song': case 'gap': case 'full': preview(target.dataset.review, Number(target.dataset.gap)); break;
     }
   }
+  function syncForms(event) {
+    if (event.key !== null && !event.key.startsWith(formPrefix)) return;
+    if (event.key === null) sessionForms.clear();
+    else sessionForms.delete(event.key.slice(formPrefix.length));
+    if (!root || !pending) return;
+    stopPreview();
+    updateQueue(queue[index]?.reviewId);
+    paint();
+  }
+  window.addEventListener?.('storage', syncForms);
   function leave() {
     stopPreview();
     request?.abort();

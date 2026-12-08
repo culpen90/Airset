@@ -19,7 +19,7 @@ Search includes the shared approved catalog, starter tracks and links you saved.
 
 ## Review songs
 
-Open **Review**, audition the proposed song cut, and check each skipped section against the full video. Choose **Approve** if the recording and cuts are right, or **Reject** if something is wrong. The button opens a prefilled GitHub issue. Sign in, mark the listening checkbox and submit. The first valid decision for that exact proposal counts. The reviewer earns 10 points for either decision and appears on the leaderboard once the worker records it. Each approved song links back to its human decision in the database.
+Open **Review**, audition the proposed song cut, and check each skipped section against the full video. Choose **Approve** if the recording and cuts are right, or **Reject** if something is wrong. The button opens a prefilled GitHub issue and advances to the next song on your device. Sign in, mark the listening checkbox and submit. If you closed the form early, open **Opened review forms** in Airset and choose **Return to queue** to try again. The first valid decision for that exact proposal counts. The reviewer earns 10 points for either decision and appears on the leaderboard once the worker records it. Each approved song links back to its human decision in the database.
 
 ## Shared catalog
 

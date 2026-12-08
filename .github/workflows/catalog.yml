@@ -3,16 +3,22 @@ on:
   schedule:
     - cron: '2-59/5 * * * *'
   workflow_dispatch:
-
-concurrency:
-  group: airset-catalog-writer
-  cancel-in-progress: false
+  issues:
+    types: [opened, edited, reopened]
 
 permissions: {}
 
 jobs:
   catalog:
-    if: github.repository == 'culpen90/Airset' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'culpen90/Airset' && github.event.repository.private == false && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issues' ||
+       (github.event.issue.state == 'open' && github.event.issue.user.type == 'User' && !github.event.issue.performed_via_github_app &&
+        (startsWith(github.event.issue.title, 'Airset review: approve ') || startsWith(github.event.issue.title, 'Airset review: reject ')) &&
+        contains(github.event.issue.body, '- [x] I checked the recording and its proposed audio cuts.')))
+    concurrency:
+      group: airset-catalog-writer
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -24,6 +30,7 @@ jobs:
           ref: main
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: github.event_name != 'issues'
         with:
           python-version: '3.12'
           cache: pip
@@ -31,8 +38,9 @@ jobs:
       - name: Read human decisions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -m catalog_worker review
+        run: python3 -m catalog_worker review
       - name: Prepare analyzer
+        if: github.event_name != 'issues'
         run: |
           if ! command -v ffmpeg >/dev/null; then
             sudo apt-get update -qq
@@ -40,6 +48,7 @@ jobs:
           fi
           python -m pip install --disable-pip-version-check -r catalog_worker/requirements.txt
       - name: Find and analyze fresh songs
+        if: github.event_name != 'issues'
         env:
           VIMEO_ACCESS_TOKEN: ${{ secrets.VIMEO_ACCESS_TOKEN }}
         run: |
@@ -51,7 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -m catalog_worker export
+          python3 -m catalog_worker export
           git add -- catalog web/matches.js
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
@@ -61,4 +70,4 @@ jobs:
             git pull --rebase origin main
             git push origin HEAD:main
           fi
-          python -m catalog_worker close-reviews
+          python3 -m catalog_worker close-reviews

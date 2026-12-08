@@ -60,6 +60,27 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "pending.json").read_text()), [])
             self.assertEqual(json.loads((root / "reviewers.json").read_text()), [{"login": "listener", "reviews": 2}])
 
+    def test_duplicate_approval_issues_close_after_one_persisted_vote(self):
+        from unittest.mock import call, patch
+        from catalog_worker.reviews import close_recorded
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = Database(root)
+            review_id = "a" * 32
+            db.save("b" * 64, status="pending", proposal={"reviewId": review_id})
+            submissions = [issue(review_id, 1), issue(review_id, 2), issue("c" * 32, 3)]
+            apply(db, submissions)
+            fresh = Database(root)
+            fresh.export(root / "bundle.js")
+            self.assertEqual(fresh.records["b" * 64]["review"]["issue"], 1)
+            self.assertEqual(json.loads((root / "reviewers.json").read_text()), [{"login": "listener", "reviews": 1}])
+            with patch("catalog_worker.reviews.github", side_effect=[submissions, {}, {}]) as api:
+                close_recorded(fresh)
+            self.assertEqual(api.call_args_list[1:], [
+                call("issues/1", body={"state": "closed"}),
+                call("issues/2", body={"state": "closed"}),
+            ])
+
     def test_worker_only_proposes_and_keeps_temporary_media_credentials_out_of_git(self):
         song = next(tracks(release()))
         sample = {"title": "Artist – A Song", "provider": "youtube", "id": "9oKl99PEbHw",

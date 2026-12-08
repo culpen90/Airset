@@ -7,7 +7,9 @@ const vm = require('node:vm');
 const proposal = { provider: 'youtube', id: '9oKl99PEbHw', artist: 'An artist', title: 'Track <7>',
   duration: 40, songKey: 'first', musicSegments: [[4, 16], [21, 35]], reviewId: '1'.repeat(32),
   audioScore: 0.8, videoScore: 0.9, qualityScore: 0.85, analysisMethod: 'classifier', confidence: 0.7 };
-function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }]) {
+const nextProposal = { ...proposal, title: 'Next track', songKey: 'second', reviewId: '2'.repeat(32) };
+
+function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }], stored = new Map()) {
   const elements = new Map(), mounts = [], audios = [];
   let click, pauses = 0;
   const root = {
@@ -18,7 +20,12 @@ function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }]) 
       return elements.get(k);
     },
   };
-  const window = { airsetPauseForReview() { pauses++; }, AirsetProviders: {
+  const localStorage = {
+    get length() { return stored.size; }, key: i => [...stored.keys()][i] ?? null,
+    getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)),
+    removeItem: k => stored.delete(k),
+  };
+  const window = { localStorage, airsetPauseForReview() { pauses++; }, AirsetProviders: {
     parse: () => true, watchUrl: row => 'https://www.youtube.com/watch?v=' + row.id,
     mount: (frame, track, options) => {
       const calls = [];
@@ -27,7 +34,7 @@ function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }]) 
       return player;
     },
   } };
-  const ctx = vm.createContext({ window, URL, setTimeout, clearTimeout, AbortController, navigator: { onLine: true },
+  const ctx = vm.createContext({ window, localStorage, URL, setTimeout, clearTimeout, AbortController, navigator: { onLine: true },
     fetch: async (url) => ({ ok: true, json: () => url.endsWith('pending.json') ? pending : scores }),
     document: { createElement() {
       const a = { setAttribute() {}, removeAttribute() {}, pause() {}, load() {}, play: async () => {} };
@@ -37,7 +44,12 @@ function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }]) 
   for (const file of ['songs.js', 'review.js'])
     vm.runInContext(readFileSync(path.join(__dirname, '../web/', file), 'utf8'), ctx);
   return { root, api: window.AirsetReview, window, ctx, mounts, audios, pauses: () => pauses,
-    press(action, gap) { click({ target: { closest: () => ({ dataset: { review: action, gap } }) } }); } };
+    press(action, gap, id, pointer = {}) {
+      const event = { target: { closest: () => ({ dataset: { review: action, gap, id } }) },
+        detail: 1, ...pointer, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      click(event);
+      return event;
+    } };
 }
 
 test('decisions open an unchecked issue and scores reflect recorded reviews', async () => {
@@ -53,6 +65,48 @@ test('decisions open an unchecked issue and scores reflect recorded reviews', as
   assert.match(root.innerHTML, /Track &lt;7&gt;/);
   assert.match(root.innerHTML, /30 pts/);
   api.leave();
+});
+
+test('opening a review form advances once, including when the catalog still contains that proposal', async () => {
+  const pending = [proposal, nextProposal], stored = new Map();
+  const first = harness(pending, undefined, stored);
+  await first.api.render(first.root);
+  first.press('full');
+  assert.equal(first.press('submit', undefined, proposal.reviewId, { timeStamp: 1000 }).defaultPrevented, false);
+  assert.deepEqual(first.mounts[0].calls, ['destroyed']);
+  assert.match(first.root.innerHTML, /<h2>Next track<\/h2>/);
+  assert.match(first.root.innerHTML, /30 pts/);
+  assert.equal(first.press('submit', undefined, proposal.reviewId).defaultPrevented, true);
+  assert.equal(first.press('submit', undefined, nextProposal.reviewId, { detail: 2 }).defaultPrevented, true);
+  // A newly rendered anchor can receive a fresh click count for the same double tap.
+  assert.equal(first.press('submit', undefined, nextProposal.reviewId, { timeStamp: 1100 }).defaultPrevented, true);
+  assert.match(first.root.innerHTML, /<h2>Next track<\/h2>/);
+  first.api.leave();
+
+  // A new app session receives the same server data until GitHub processes the issue.
+  const reopened = harness(pending, undefined, stored);
+  await reopened.api.render(reopened.root);
+  assert.match(reopened.root.innerHTML, /<h2>Next track<\/h2>/);
+  assert.doesNotMatch(reopened.root.innerHTML, /<h2>Track &lt;7&gt;<\/h2>/);
+  reopened.press('restore', undefined, proposal.reviewId);
+  assert.match(reopened.root.innerHTML, /<h2>Track &lt;7&gt;<\/h2>/);
+  assert.equal(reopened.press('submit', undefined, proposal.reviewId).defaultPrevented, false);
+  reopened.api.leave();
+});
+
+test('hiding the last form leaves no active decision, and a completed review cannot be restored', async () => {
+  const pending = [proposal];
+  const app = harness(pending);
+  await app.api.render(app.root);
+  app.press('submit', undefined, proposal.reviewId);
+  assert.doesNotMatch(app.root.innerHTML, /data-review="submit"/);
+  assert.match(app.root.innerHTML, /data-review="restore"/);
+  pending.length = 0;
+  await app.api.render(app.root);
+  assert.doesNotMatch(app.root.innerHTML, /data-review="(?:submit|restore)"/);
+  app.press('restore', undefined, proposal.reviewId);
+  assert.doesNotMatch(app.root.innerHTML, /data-review="submit"/);
+  app.api.leave();
 });
 
 test('full video retains dialogue, cut playback skips it and gap audition stops after context', async () => {
