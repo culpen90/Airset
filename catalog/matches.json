@@ -1,1 +1,3 @@
-[]
+[
+{"analysisMethod":"classifier","artist":"The Seventh Of May","audioKbps":137.2,"audioScore":0.6944660623217669,"candidateTitle":"The Seventh of May - Boy Am I Happy","confidence":0.876,"discogsUrl":"https://www.discogs.com/release/5985625","duration":185.0,"genre":"Funk / Soul","id":"vU4vW52OzWI","musicSegments":[[0,184.494]],"partialSearch":false,"provider":"youtube","qualityScore":0.5656335028479449,"review":{"at":"2026-12-08T13:55:29.387225+00:00","issue":1,"login":"culpen90"},"reviewId":"1483db0c58fd54b999c78988ea55e0c3","songKey":"031bf8841e3e9674d75546aede2b1367e1bd6856f4924f23dccc9f3935a4eb7e","title":"Boy, Am I Happy","videoHeight":480.0,"videoScore":0.47712125471966244}
+]
