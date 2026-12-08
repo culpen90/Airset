@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f8f7f4">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Airset</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Library navigation">
+      <button class="brand" data-view="discover" aria-label="Airset home"><span class="brand-mark"></span>Airset</button>
+      <nav id="main-nav"></nav>
+      <div class="sources"><p class="eyebrow">Sources</p><nav id="source-nav"></nav></div>
+      <button class="side-queue" data-action="queue"><span data-icon="queue"></span>Play queue<span id="queue-count"></span></button>
+    </aside>
+    <div class="workspace">
+      <header class="toolbar">
+        <button class="brand compact-brand" data-view="discover" aria-label="Airset home"><span class="brand-mark"></span>Airset</button>
+        <label class="search-box"><span data-icon="search"></span><input id="search" type="search" maxlength="4096" placeholder="Search tracks and artists" aria-label="Search tracks and artists" autocomplete="off"><kbd aria-hidden="true">⌘ K</kbd></label>
+        <button class="add-link" data-action="import"><span data-icon="plus"></span>Add link</button>
+      </header>
+      <main id="content" tabindex="-1"></main>
+    </div>
+  </div>
+  <footer class="transport" aria-label="Music player" id="transport">
+    <div class="playing-summary">
+      <button id="player-summary" data-action="player" aria-label="Open player"></button>
+      <button data-action="save-current" class="icon-button footer-save" aria-label="Save track"></button>
+    </div>
+    <div class="transport-center">
+      <div class="transport-buttons">
+        <button class="icon-button" data-action="prev" aria-label="Previous track"><span data-icon="previous"></span></button>
+        <button class="play-button" data-action="play" aria-label="Play"></button>
+        <button class="icon-button" data-action="next" aria-label="Next track"><span data-icon="next"></span></button>
+      </div>
+      <div class="timeline"><span class="elapsed">0:00</span><input class="seek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Seek audio"><span class="duration">0:00</span></div>
+    </div>
+    <div class="transport-right">
+      <button class="video-button" data-action="watch"><span data-icon="video"></span>Watch video</button>
+      <button class="icon-button" data-action="queue" aria-label="Open play queue"><span data-icon="queue"></span></button>
+    </div>
+  </footer>
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Main navigation"></nav>
+  <audio id="audio" preload="none"></audio>
+  <dialog id="modal" aria-labelledby="dialog-title"><div id="modal-body"></div></dialog>
+  <div id="notice" role="status"></div>
+  <script src="providers.js"></script>
+  <script src="catalog.js"></script>
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

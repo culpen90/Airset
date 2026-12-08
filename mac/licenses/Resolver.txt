@@ -1,0 +1,10 @@
+Airset includes the unmodified universal yt-dlp_macos.zip helper from yt-dlp 2026.12.06.
+The PyInstaller executable is licensed under the GNU General Public License version 3 or later.
+The license texts and third-party notices are included in this directory.
+
+Upstream source, packaging instructions, and release
+https://github.com/yt-dlp/yt-dlp/tree/2026.12.06
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+
+The optional JavaScript engine bundled with the helper is QuickJS-NG 0.18.0.
+https://github.com/quickjs-ng/quickjs/tree/v0.18.0

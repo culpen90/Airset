@@ -1,0 +1,18 @@
+Android runtime credits
+
+Chaquopy 17.2.0 embeds CPython 3.11.17. Their license texts are in Chaquopy.txt and CPython.txt. CPython-third-party.txt contains the upstream notices for components including libmpdec.
+
+OpenSSL 3.5.9
+Copyright (c) 1998–2026 The OpenSSL Project Authors.
+Copyright (c) 1995–1998 Eric A. Young, Tim J. Hudson.
+https://github.com/openssl/openssl/tree/openssl-3.5.9
+License text: OpenSSL-3.5.9.txt
+
+Other libraries in this Python runtime include bzip2 1.0.8, libffi 3.4.4, Expat 2.8.5, SQLite 3.53.4 (public domain) and liblzma from XZ Utils 5.4.6. The accompanying files preserve their applicable license notices.
+https://sourceware.org/bzip2/
+https://github.com/libffi/libffi
+https://libexpat.github.io/
+https://sqlite.org/copyright.html
+https://tukaani.org/xz/
+
+The packaged Python modules carry license files for yt-dlp 2026.12.6, certifi 2026.11.20, setuptools, and pyelftools in their .dist-info directories.
