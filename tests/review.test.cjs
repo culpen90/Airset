@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const proposal = { provider: 'youtube', id: '9oKl99PEbHw', artist: 'An artist', title: 'Track <7>',
+  duration: 40, songKey: 'first', musicSegments: [[4, 16], [21, 35]], reviewId: '1'.repeat(32),
+  audioScore: 0.8, videoScore: 0.9, qualityScore: 0.85, analysisMethod: 'classifier', confidence: 0.7 };
+function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }]) {
+  const elements = new Map(), mounts = [], audios = [];
+  let click, pauses = 0;
+  const root = {
+    addEventListener(type, fn) { if (type === 'click') click = fn; }, removeEventListener() { click = undefined; },
+    querySelector(k) {
+      if (!elements.has(k)) elements.set(k, { replaceChildren() {}, focus() {}, setAttribute() {},
+        classList: { add() {}, remove() {} } });
+      return elements.get(k);
+    },
+  };
+  const window = { airsetPauseForReview() { pauses++; }, AirsetProviders: {
+    parse: () => true, watchUrl: row => 'https://www.youtube.com/watch?v=' + row.id,
+    mount: (frame, track, options) => {
+      const calls = [];
+      const player = { seek: t => calls.push(t), destroy: () => calls.push('destroyed') };
+      mounts.push({ options, calls });
+      return player;
+    },
+  } };
+  const ctx = vm.createContext({ window, URL, setTimeout, clearTimeout, AbortController, navigator: { onLine: true },
+    fetch: async (url) => ({ ok: true, json: () => url.endsWith('pending.json') ? pending : scores }),
+    document: { createElement() {
+      const a = { setAttribute() {}, removeAttribute() {}, pause() {}, load() {}, play: async () => {} };
+      audios.push(a);
+      return a;
+    } } });
+  for (const file of ['songs.js', 'review.js'])
+    vm.runInContext(readFileSync(path.join(__dirname, '../web/', file), 'utf8'), ctx);
+  return { root, api: window.AirsetReview, window, ctx, mounts, audios, pauses: () => pauses,
+    press(action, gap) { click({ target: { closest: () => ({ dataset: { review: action, gap } }) } }); } };
+}
+
+test('decisions open an unchecked issue and scores reflect recorded reviews', async () => {
+  const { api, root } = harness();
+  await api.render(root);
+  const links = [...root.innerHTML.matchAll(/href="(https:\/\/github.com[^"]+)"/g)].map(m => new URL(m[1].replaceAll('&amp;', '&')));
+  assert.equal(links.length, 2);
+  for (const [index, link] of links.entries()) {
+    assert.equal(link.pathname, '/culpen90/Airset/issues/new');
+    assert.equal(link.searchParams.get('title'), 'Airset review: ' + ['approve', 'reject'][index] + ' ' + proposal.reviewId);
+    assert.ok(link.searchParams.get('body').includes('- [ ] I checked the recording and its proposed audio cuts.'));
+  }
+  assert.match(root.innerHTML, /Track &lt;7&gt;/);
+  assert.match(root.innerHTML, /30 pts/);
+  api.leave();
+});
+
+test('full video retains dialogue, cut playback skips it and gap audition stops after context', async () => {
+  const { api, root, press, mounts, pauses } = harness();
+  await api.render(root);
+  press('full');
+  assert.equal(mounts[0].options.startTime, 0);
+  mounts[0].options.onTime(18);
+  assert.deepEqual(mounts[0].calls, []);
+  press('song');
+  assert.equal(mounts[1].options.startTime, 4);
+  mounts[1].options.onTime(17);
+  mounts[1].options.onTime(17.5);
+  assert.deepEqual(mounts[1].calls, [21]);
+  press('gap', 1);
+  assert.equal(mounts[2].options.startTime, 14);
+  mounts[2].options.onTime(23);
+  assert.deepEqual(mounts[2].calls, ['destroyed']);
+  assert.equal(pauses(), 3);
+  api.leave();
+});
+
+test('audio-only previews discard stream resolutions after the listener leaves', async () => {
+  const { api, root, press, window, audios } = harness();
+  let finish;
+  window.airsetResolveAudio = () => new Promise(r => { finish = r; });
+  await api.render(root);
+  press('song');
+  await Promise.resolve();
+  api.leave();
+  finish('https://example.org/media');
+  await new Promise(r => setImmediate(r));
+  assert.equal(audios[0].src, undefined);
+});
+
+test('empty, offline and malformed queues have distinct states', async () => {
+  const { api, root, ctx } = harness([], []);
+  await api.render(root);
+  assert.match(root.innerHTML, /All caught up/);
+  ctx.navigator.onLine = false;
+  await api.render(root);
+  assert.match(root.innerHTML, /Connect to the internet/);
+  api.leave();
+  const bad = harness([{ ...proposal, reviewId: 'broken' }]);
+  await bad.api.render(bad.root);
+  assert.match(bad.root.innerHTML, /Could not load the review queue/);
+  assert.match(bad.root.innerHTML, /30 pts/);
+  bad.api.leave();
+});
+
+test('partial comparisons identify missing coverage and link to the Discogs release', async () => {
+  const partial = harness([{ ...proposal, partialSearch: true, discogsUrl: 'https://www.discogs.com/release/1234-EP' }]);
+  await partial.api.render(partial.root);
+  assert.match(partial.root.innerHTML, /Some sources were unavailable/);
+  assert.match(partial.root.innerHTML, /href="https:\/\/www\.discogs\.com\/release\/1234"/);
+  partial.api.leave();
+
+  const complete = harness([{ ...proposal, discogsUrl: 'https://discogs.com.example/release/1234' }]);
+  await complete.api.render(complete.root);
+  assert.doesNotMatch(complete.root.innerHTML, /Some sources were unavailable|Discogs release/);
+  complete.api.leave();
+});

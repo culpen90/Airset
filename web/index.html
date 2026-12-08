@@ -8,13 +8,13 @@
   <title>Airset</title>
   <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="review.css">
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar" aria-label="Library navigation">
       <button class="brand" data-view="discover" aria-label="Airset home"><span class="brand-mark"></span>Airset</button>
       <nav id="main-nav"></nav>
-      <div class="sources"><p class="eyebrow">Sources</p><nav id="source-nav"></nav></div>
       <button class="side-queue" data-action="queue"><span data-icon="queue"></span>Play queue<span id="queue-count"></span></button>
     </aside>
     <div class="workspace">
@@ -37,7 +37,7 @@
         <button class="play-button" data-action="play" aria-label="Play"></button>
         <button class="icon-button" data-action="next" aria-label="Next track"><span data-icon="next"></span></button>
       </div>
-      <div class="timeline"><span class="elapsed">0:00</span><input class="seek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Seek audio"><span class="duration">0:00</span></div>
+      <div class="timeline"><span class="elapsed">0:00</span><input class="seek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Seek song"><span class="duration">0:00</span></div>
     </div>
     <div class="transport-right">
       <button class="video-button" data-action="watch"><span data-icon="video"></span>Watch video</button>
@@ -50,7 +50,10 @@
   <div id="notice" role="status"></div>
   <script src="providers.js"></script>
   <script src="catalog.js"></script>
+  <script src="matches.js"></script>
+  <script src="songs.js"></script>
   <script src="icons.js"></script>
+  <script src="review.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

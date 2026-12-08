@@ -1,0 +1,55 @@
+.review-heading, .review-pager, .review-pager div, .review-actions, .review-cuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.review-heading, .review-pager { justify-content: space-between; }
+.review-heading { margin-bottom: 20px; }
+.review-heading h1 { margin: 0; }
+.review-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(200px, 1fr); align-items: start; gap: 20px; }
+.review-card, .review-rank {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(15px, 2vw, 25px);
+  overflow-wrap: anywhere;
+}
+.review-rank { background: var(--side); }
+.review-card h2, .review-rank h2, .review-card h3 { margin: 0; letter-spacing: -.04em; }
+.review-card h2 { font-size: clamp(22px, 3vw, 34px); }
+.review-rank h2 { font-size: 20px; }
+.review-card h3 { font-size: 18px; }
+.review-artist { margin: 3px 0 12px; font-size: 17px; }
+.review-rank p, .review-source, .review-detail, .review-pager, .preview-status {
+  color: var(--muted); font-size: 13px; line-height: 1.5;
+}
+.review-detail, .review-source { margin: 7px 0 12px; }
+.review-source a { color: var(--orange-ink); text-underline-offset: 3px; }
+.review-pager { margin-bottom: 20px; }
+.review-pager button, .review-cuts button {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
+}
+.review-metrics { display: flex; flex-wrap: wrap; gap: 12px 26px; margin: 17px 0 20px; }
+.review-metrics dt { font-size: 12px; color: var(--muted); }
+.review-metrics dd { margin: 3px 0 0; font-size: 18px; font-weight: 650; }
+.review-bar { height: 9px; border-radius: 4px; background: #e6d2bb; position: relative; overflow: hidden; }
+.review-bar i { position: absolute; height: 100%; background: #64794c; }
+.review-cuts { margin-bottom: 14px; font-variant-numeric: tabular-nums; }
+.review-actions { margin: 12px 0 0; }
+.review-btn {
+  display: inline-block; font-size: 14px; font-weight: 600; border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 14px; text-decoration: none; background: var(--paper);
+}
+.review-btn.positive { background: #394932; color: white; border-color: #394932; }
+.review-preview { aspect-ratio: 16 / 9; background: var(--side); margin-top: 15px; }
+.review-preview iframe, .review-preview video { width: 100%; height: 100%; }
+.review-preview.review-audio { aspect-ratio: auto; background: none; }
+.review-preview audio { width: 100%; }
+.preview-status:empty { display: none; }
+.review-decision { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
+.review-rank progress { width: 100%; accent-color: #64794c; }
+.review-rank ol { padding-left: 24px; margin: 15px 0 0; }
+.review-rank li { padding: 7px 0 7px 3px; border-top: 1px solid var(--line); font-size: 13px; }
+.review-rank li span { margin-left: 6px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 920px) { .review-layout { grid-template-columns: minmax(0, 1fr); } }

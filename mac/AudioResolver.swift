@@ -1,23 +1,20 @@
 import Foundation
 import WebKit
 
-/// Trusted main-document bridges for audio lookup and YouTube search.
+/// Trusted main-document bridges for stream resolution.
 @MainActor
 final class AudioResolver: NSObject, WKScriptMessageHandlerWithReply {
     private let identity: String
     private let audio = LookupProcess()
-    private let search = LookupProcess()
 
     init(identity: String) { self.identity = identity }
 
     func install(in controller: WKUserContentController) {
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "resolveAudio")
-        controller.addScriptMessageHandler(self, contentWorld: .page, name: "searchYouTube")
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "resolveVideo")
         let script = """
             window.airsetResolveAudio = url => window.webkit.messageHandlers.resolveAudio.postMessage(url);
             window.airsetResolveVideo = url => window.webkit.messageHandlers.resolveVideo.postMessage(url);
-            window.airsetSearchYouTube = query => window.webkit.messageHandlers.searchYouTube.postMessage(query);
             """
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
@@ -29,10 +26,6 @@ final class AudioResolver: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "The request must come from the Airset library.")
             return
         }
-        if message.name == "searchYouTube" {
-            searchYouTube(input, reply: replyHandler)
-            return
-        }
         let video = message.name == "resolveVideo"
         guard video || message.name == "resolveAudio", let watch = Self.canonicalURL(input, forPlayback: true),
               !video || watch.hasPrefix("https://www.dailymotion.com/video/") else {
@@ -40,7 +33,7 @@ final class AudioResolver: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         let format = video
-            ? "best[height<=720][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
+            ? "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
             : "bestaudio[ext=m4a]/best[ext=mp4][acodec!=none]/bestaudio/best[acodec!=none]"
         audio.run(["--no-playlist", "--format", format, "--get-url", "--", watch], timeout: 40) { data, error in
             guard let data, data.count <= 32768,
@@ -54,35 +47,7 @@ final class AudioResolver: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func searchYouTube(_ input: String, reply: @escaping (Any?, String?) -> Void) {
-        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, query.count <= 160, query.rangeOfCharacter(from: .controlCharacters) == nil else {
-            reply(nil, "Enter a search of up to 160 characters.")
-            return
-        }
-        search.run(["--flat-playlist", "--dump-single-json", "--", "ytsearch8:" + query], timeout: 35) { data, error in
-            guard let data, data.count <= 4_000_000,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rows = json["entries"] as? [[String: Any]] else {
-                reply(nil, error ?? "YouTube search is unavailable.")
-                return
-            }
-            let tracks: [[String: Any]] = rows.prefix(8).compactMap { row in
-                guard let id = row["id"] as? String, id.range(of: "^[a-zA-Z0-9_-]{11}$", options: .regularExpression) != nil,
-                      let title = row["title"] as? String else { return nil }
-                return ["provider": "youtube", "id": id, "title": title,
-                        "artist": row["channel"] as? String ?? row["uploader"] as? String ?? "YouTube",
-                        "artwork": "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg",
-                        "duration": row["duration"] as? Double ?? 0]
-            }
-            reply(tracks, nil)
-        }
-    }
-
-    func cancel() {
-        audio.cancel()
-        search.cancel()
-    }
+    func cancel() { audio.cancel() }
 
     static func canonicalURL(_ raw: String, forPlayback: Bool = false) -> String? {
         guard raw.utf8.count <= 2048, let url = URLComponents(string: raw), url.scheme == "https",

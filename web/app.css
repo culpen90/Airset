@@ -57,8 +57,7 @@ button:active:not(:disabled) {
   transform: translateY(1px);
 }
 button svg,
-[data-icon] svg,
-.source-icon svg {
+[data-icon] svg {
   display: block;
   width: 20px;
   height: 20px;
@@ -132,14 +131,6 @@ a {
 .nav-button.active svg {
   color: #3b4433;
 }
-.sources {
-  margin: 24px 2px 0;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.sources .nav-button {
-  padding: 10px 12px;
-}
 .eyebrow {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 10px;
@@ -148,29 +139,6 @@ a {
   letter-spacing: 1.35px;
   text-transform: uppercase;
   margin: 0;
-}
-.sources .eyebrow {
-  color: var(--muted);
-  margin: 0 12px 12px;
-}
-.source-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #3f413b;
-}
-.source-icon.youtube {
-  color: #d93f31;
-}
-.source-icon.vimeo {
-  color: #0085a9;
-}
-.source-icon.dailymotion {
-  color: #24251f;
-}
-.nav-button .source-icon svg {
-  width: 18px;
-  height: 18px;
 }
 .side-queue {
   margin-top: auto;
@@ -428,26 +396,6 @@ h2 {
   align-self: flex-end;
   margin-bottom: 2px;
 }
-.filters {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-.filter {
-  padding: 6px 11px;
-  min-height: 30px;
-  border-radius: 999px;
-  color: #5c6055;
-  font-size: 12px;
-  border: 1px solid var(--line);
-  font-weight: 550;
-}
-.filter.selected {
-  background: #35382e;
-  color: white;
-  border-color: #35382e;
-}
 .tracks {
   width: 100%;
   display: grid;
@@ -519,18 +467,6 @@ h2 {
 .meta {
   font-size: 12px;
   color: var(--muted);
-}
-.source-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 105px;
-  font-size: 12px;
-  color: #64675c;
-}
-.source-label svg {
-  width: 15px;
-  height: 15px;
 }
 .time-label,
 .timeline,
@@ -874,8 +810,7 @@ dialog.wide {
   justify-content: center;
   margin-top: 14px;
 }
-.player-links a,
-.external-search a {
+.player-links a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -883,8 +818,7 @@ dialog.wide {
   color: var(--muted);
   text-underline-offset: 3px;
 }
-.player-links svg,
-.external-search svg {
+.player-links svg {
   width: 12px;
   height: 12px;
 }
@@ -904,20 +838,8 @@ dialog.wide {
 .queue-rows .track-row {
   min-height: 52px;
 }
-.queue-rows .track-row .source-label,
 .queue-rows .time-label {
   display: none;
-}
-.external-search {
-  margin-top: 22px;
-  padding-top: 15px;
-  border-top: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  flex-wrap: wrap;
-  color: var(--muted);
-  font-size: 13px;
 }
 #notice {
   position: fixed;
@@ -1082,26 +1004,12 @@ dialog.wide {
     width: 14px;
     height: 14px;
   }
-  .filters {
-    gap: 4px;
-  }
-  .filter {
-    font-size: 11px;
-    padding: 5px 9px;
-  }
   .track-row {
     gap: 6px;
     min-height: 61px;
   }
   .track-button {
     gap: 10px;
-  }
-  .track-row .source-label {
-    width: 22px;
-    justify-content: center;
-  }
-  .source-label span:last-child:not(.source-icon) {
-    display: none;
   }
   .track-row .time-label {
     display: none;
@@ -1212,9 +1120,6 @@ dialog.wide {
   width: 17px;
   height: 17px;
 }
-.search-sources {
-  margin: 0 0 18px;
-}
 @media (max-width: 720px) {
   .hero-art {
     object-position: 8% center;
@@ -1245,15 +1150,4 @@ dialog.wide {
     width: 19px;
     height: 19px;
   }
-}
-.video-queue-controls {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin: 10px 0;
-}
-.video-queue-controls .video-button {
-  font-size: 12px;
-  gap: 6px;
-  border: 1px solid var(--line);
 }

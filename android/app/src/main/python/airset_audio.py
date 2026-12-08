@@ -15,9 +15,9 @@ PROVIDERS = (
 
 AUDIO_FORMAT = (
     "bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https]/bestaudio[protocol=m3u8_native]/"
-    "worst[ext=mp4][acodec!=none]/worst[acodec!=none]"
+    "best[ext=mp4][acodec!=none]/best[acodec!=none]"
 )
-VIDEO_FORMAT = "best[height<=720][ext=mp4][acodec!=none]/best[height<=720][acodec!=none]/worst[acodec!=none]"
+VIDEO_FORMAT = "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
 
 
 def vimeo_public_audio(watch_url, user_agent):
@@ -47,7 +47,7 @@ def vimeo_public_audio(watch_url, user_agent):
         except (OSError, ValueError):
             pass
         return master
-    for fmt in sorted(files.get("progressive", []), key=lambda fmt: fmt.get("height") or 0):
+    for fmt in sorted(files.get("progressive", []), key=lambda fmt: fmt.get("height") or 0, reverse=True):
         if urlsplit(fmt.get("url", "")).scheme == "https":
             return fmt["url"]
     raise ValueError("No stream in the public player")
@@ -92,33 +92,3 @@ def resolve(url, video=False, user_agent=None):
     if result.get("acodec") == "none" or urlsplit(stream).scheme != "https":
         raise ValueError("No available stream")
     return stream
-
-
-def search_youtube(query):
-    if not isinstance(query, str) or not (1 <= len(query.strip()) <= 160):
-        raise ValueError("Enter a shorter search")
-    with YoutubeDL({
-        "extract_flat": True,
-        "skip_download": True,
-        "cachedir": False,
-        "quiet": True,
-        "no_warnings": True,
-        "socket_timeout": 6,
-        "extractor_retries": 0,
-        "retries": 0,
-    }) as client:
-        result = client.extract_info("ytsearch8:" + query.strip(), download=False, ie_key="YoutubeSearch")
-    tracks = []
-    for entry in result.get("entries", []):
-        identifier = entry.get("id", "")
-        if not re.fullmatch(r"[\w-]{11}", identifier, re.ASCII):
-            continue
-        tracks.append({
-            "provider": "youtube",
-            "id": identifier,
-            "title": entry.get("title") or "YouTube recording",
-            "artist": entry.get("channel") or entry.get("uploader") or "YouTube",
-            "duration": entry.get("duration") or 0,
-            "artwork": "https://i.ytimg.com/vi/" + identifier + "/hqdefault.jpg",
-        })
-    return json.dumps(tracks)

@@ -36,9 +36,6 @@ final class AppContent {
     private static final ThreadPoolExecutor resolver = new ThreadPoolExecutor(0, 2, 15,
             TimeUnit.SECONDS, new SynchronousQueue<>());
 
-    private static final ThreadPoolExecutor search = new ThreadPoolExecutor(0, 1, 15,
-            TimeUnit.SECONDS, new SynchronousQueue<>());
-
     AppContent(Context context) {
         this.context = context.getApplicationContext();
         this.userAgent = WebSettings.getDefaultUserAgent(context);
@@ -50,10 +47,7 @@ final class AppContent {
             return null;
         }
         if ("/api/resolve".equals(uri.getPath()) || "/api/video".equals(uri.getPath())) {
-            return query(request, false);
-        }
-        if ("/api/search".equals(uri.getPath())) {
-            return query(request, true);
+            return resolve(request);
         }
         String path = uri.getPath();
         if (path == null || !path.startsWith("/") || path.contains("..") || path.contains("\\")) {
@@ -79,22 +73,21 @@ final class AppContent {
         }
     }
 
-    private WebResourceResponse query(WebResourceRequest request, boolean searching) {
+    private WebResourceResponse resolve(WebResourceRequest request) {
         // Cross-origin frames cannot send this header without a CORS preflight, which we reject.
         boolean fromApp = request.getRequestHeaders().entrySet().stream().anyMatch(entry ->
                 "X-Airset-Request".equalsIgnoreCase(entry.getKey()) && "local".equals(entry.getValue()));
-        String input = request.getUrl().getQueryParameter(searching ? "q" : "url");
+        String input = request.getUrl().getQueryParameter("url");
         if (!"GET".equals(request.getMethod()) || !fromApp || input == null || input.isEmpty() || input.length() > 160) {
             return message(403, "Invalid request");
         }
         Future<String> task;
         try {
-            task = (searching ? search : resolver).submit(() -> {
+            task = resolver.submit(() -> {
                 synchronized (Python.class) {
                     if (!Python.isStarted()) Python.start(new AndroidPlatform(context));
                 }
                 var module = Python.getInstance().getModule("airset_audio");
-                if (searching) return module.callAttr("search_youtube", input).toString();
                 return module.callAttr("resolve", input, "/api/video".equals(request.getUrl().getPath()), userAgent).toString();
             });
         } catch (RejectedExecutionException busy) {
@@ -102,7 +95,7 @@ final class AppContent {
         }
         try {
             String result = task.get(30, TimeUnit.SECONDS);
-            return json(200, "OK", searching ? result : new JSONObject().put("url", result).toString());
+            return json(200, "OK", new JSONObject().put("url", result).toString());
         } catch (Exception failure) {
             task.cancel(true);
             if ((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {

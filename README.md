@@ -1,6 +1,6 @@
 # Airset
 
-Airset is an audio-first music player for macOS and Android. Choose **Play mix** for a first listen, play a track from a collection, or paste a YouTube, Vimeo, or Dailymotion video under **Add link**. On Android you can also share a video link directly to Airset.
+Airset is an audio-first music player for macOS and Android. Search by song or artist, start a collection, or choose **Review** to help check new catalog entries.
 
 ## Install
 
@@ -13,9 +13,23 @@ Download the build for your device from the [latest GitHub release](https://gith
 
 ## Listen and watch
 
-Tap a track to start audio. The bottom player has play and skip controls. Select the track artwork for the larger player with a seek bar, credits and an **Audio / Video** switch. The video button in the bottom bar opens the video directly. Airset carries the playback position across the switch where the source supports seeking. Some recordings include a different introduction in the music video.
+Tap a song to play the approved recording. In **Audio**, the seek bar follows the music and skips the reviewed intros, interruptions and endings. **Watch video** uses the full original video and its own timeline. The bottom player has play and skip controls. Click the artwork to open the larger player.
 
-Search starts in your local library. Select **YouTube** or **Dailymotion** for live results from that service. Select **Vimeo** and open its search page, choose a video and use **Add to Airset**. On Mac, ⌘K focuses search. Bookmarks and listening history are stored on each device.
+Search includes the shared approved catalog, starter tracks and links you saved. Airset refreshes the catalog from this repo and keeps the last successful copy for offline lookup. On Mac, ⌘K focuses search. **Add link** and Android sharing let you save a personal link. Bookmarks and history stay on your device.
+
+## Review songs
+
+Open **Review**, audition the proposed song cut, and check each skipped section against the full video. Choose **Approve** if the recording and cuts are right, or **Reject** if something is wrong. The button opens a prefilled GitHub issue. Sign in, mark the listening checkbox and submit. The first valid decision for that exact proposal counts. The reviewer earns 10 points for either decision and appears on the leaderboard once the worker records it. Each approved song links back to its human decision in the database.
+
+## Shared catalog
+
+The [catalog workflow](.github/workflows/catalog.yml) runs in bounded batches on a standard Ubuntu runner. It requests a run every five minutes on this public repository. GitHub may delay scheduled jobs. One worker at a time writes to the default branch. The repo contains metadata, scores, timestamps, review decisions and processing checkpoints. The apps resolve the media from its source at playback.
+
+1. Draw a random release and then a random unprocessed song from it. The worker uses a queryable mirror of the public Discogs release dump, including track-level artist credits and release video links. This feed works without a Discogs API token. [Discogs data](https://data.discogs.com/) · [Dump mirror and provenance](https://huggingface.co/datasets/tompipe/discogs)
+2. Search YouTube, Dailymotion and Vimeo. The default Vimeo source is a site-scoped video index. Setting the optional repository secret `VIMEO_ACCESS_TOKEN` enables Vimeo's API. Filter by artist, title and version, then inspect accessible candidates for moving video and available stream quality. Normalize audio bitrate and picture resolution and combine them with an equally weighted harmonic mean. A weaker soundtrack or picture lowers the combined score.
+3. Compare against a full reference recording when one is available. Otherwise the YAMNet classifier looks for sustained speech and silence. The analyzer retains uncertain passages for the reviewer. If some searches fail, a viable proposal is marked `partialSearch`. If all fail, the worker backs off before retrying.
+4. Save one proposal per song. Stable keys use Discogs artist IDs and the versioned track title. Completed, rejected and unmatched songs stay in the ledger across runs. A transient failure can be tried three times. Accepted and rejected decisions are tied to a fingerprint of the specific proposal.
+5. Publish only human-approved matches to [the searchable database](catalog/matches.json). The [pending queue](catalog/pending.json), [scores](catalog/reviewers.json) and [processing history](catalog/history/) are stored alongside it. Matches added by the worker start in the pending queue.
 
 The twelve starter tracks use streams from the artists, music archives and NPR’s Tiny Desk concert podcast. Each track links to its audio source, video and available license. For additional public video links, the bundled resolver requests a playable stream on the device. It prefers a separate audio stream and can play the soundtrack of a combined stream when necessary. Streams require an internet connection. A source can restrict individual recordings or require sign-in on its own player.
 
@@ -26,10 +40,20 @@ The two native hosts package the same interface from `web/`. No development serv
 ```sh
 ./mac/build.sh
 ./android/build.sh
-node --test tests/providers.test.cjs
+node --test tests/*.test.cjs
 ```
 
 The Mac build uses Xcode’s Swift 6 toolchain, Python 3, CMake and the standard macOS packaging tools. It downloads and verifies the pinned resolver and JavaScript runtime on the first build. The Android build uses JDK 17, Android SDK 36, Python 3.11 and the included Gradle wrapper. It packages Python and the stream resolver into the APK. The Android script reuses its signing key under `~/.android/airset-signing`. Retain this directory for compatible app updates. An existing keystore can be selected via `AIRSET_KEYSTORE` and `AIRSET_STORE_PASSWORD`, with the key alias `airset`.
+
+To run one catalog batch locally, install FFmpeg (including ffprobe), then run the following from the repository root. The worker uses Python 3.11–3.14 and a local cache for its verified audio model. The app itself runs without these build dependencies.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r catalog_worker/requirements.txt
+python -m catalog_worker run --count 5
+python -m unittest discover -s tests
+```
 
 ## Artwork and credits
 

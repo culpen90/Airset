@@ -4,13 +4,13 @@
   const all = (selector) => Array.from(document.querySelectorAll(selector));
   const icon = window.airsetIcon;
   const providers = window.AirsetProviders;
-  const catalog = window.AirsetCatalog;
+  const songs = window.AirsetSongs;
   const esc = (text) =>
     String(text ?? '').replace(
       /[&<>"']/g,
       (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char],
     );
-  const key = (track) => track.provider + ':' + track.id;
+  const { videoKey } = songs;
   const time = (value) => {
     const seconds = Math.max(0, Math.floor(Number(value) || 0));
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
@@ -33,6 +33,7 @@
     ['discover', 'discover', 'Discover'],
     ['saved', 'bookmark', 'Saved tracks'],
     ['history', 'history', 'Recently played'],
+    ['review', 'check', 'Review'],
   ];
   const initialState = { saved: [], history: [], imports: [] };
   function loadLibrary() {
@@ -56,36 +57,86 @@
     }
   }
   const library = loadLibrary();
-  const tracks = new Map(library.imports.map((t) => [key(t), t]));
-  catalog.forEach((t) => tracks.set(key(t), t));
-  const featured = catalog.slice(0, 4);
+  let { tracks, byVideo, catalog } = songs.indexSongs(window.AirsetMatches || [], window.AirsetCatalog, library.imports);
+  const key = (track) => songs.key(byVideo.get(videoKey(track)) || track);
+  function migrateBookmarks() {
+    // Pre-catalog bookmarks and history used provider IDs.
+    for (const field of ['saved', 'history']) {
+      library[field] = [...new Set(library[field].map((id) => byVideo.has(id) ? key(byVideo.get(id)) : id))];
+    }
+  }
+  migrateBookmarks();
+  let featured = catalog.slice(0, 4);
   let queue = [...featured];
   let current = queue[0];
   let view = 'discover';
+  let showingReview = false;
   let priorView = 'discover';
-  let filter = 'all';
   let visibleTracks = [];
+  let rowLimit = 100;
   let panel = '';
   let mode = 'audio';
   let playback = 'idle';
   let problem = '';
   let position = 0;
-  let duration = current?.duration || 0;
+  let duration = songs.length(current);
   let generation = 0;
   let activeAudioGeneration = -1;
   let video = null;
   let audioNativeTried = false;
-  let pendingSeek = 0;
+  let pendingSeek = null;
+  let boundaryTimer;
   let noticeTimer;
   let importGeneration = 0;
-  let searchSource = 'library';
-  let remoteSearch = { query: '', source: '', status: 'idle', results: [] };
-  let searchController;
-  let searchTimer;
-  const searchCache = new Map();
   let mountTimer;
   let dialogInitiator;
   const saved = (t) => !!t && library.saved.includes(key(t));
+
+  function useMatches(matches) {
+    ({ tracks, byVideo, catalog } = songs.indexSongs(matches, window.AirsetCatalog, library.imports));
+    migrateBookmarks();
+    featured = catalog.slice(0, 4);
+    queue = [...new Set(queue.map((track) => tracks.get(key(track)) || track))];
+    // A playing stream and its ranges must always come from the same version of a match.
+    if (playback === 'idle') {
+      current = tracks.get(key(current)) || current;
+      duration = songs.length(current);
+    }
+    renderPage();
+    syncPlayer();
+    if (panel === 'queue') showQueue();
+  }
+
+  const matchesUrl = 'https://raw.githubusercontent.com/culpen90/Airset/main/catalog/matches.json';
+  const matchesCache = 'airset.catalog.v1';
+  let refreshing = false;
+  async function refreshMatches(readCache = false) {
+    if (refreshing) return;
+    refreshing = true;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 20000);
+    try {
+      let cache;
+      try { cache = await window.caches?.open(matchesCache); } catch {}
+      if (readCache) {
+        try {
+          const stored = cache ? await (await cache.match(matchesUrl))?.text() : localStorage.getItem(matchesCache);
+          if (stored) useMatches(songs.readMatches(JSON.parse(stored)));
+        } catch { /* Start with the packaged catalog if device storage is unavailable. */ }
+      }
+      if (navigator.onLine === false) return;
+      const response = await fetch(matchesUrl, { signal: controller.signal, credentials: 'omit', cache: 'no-cache' });
+      if (!response.ok) return;
+      const json = await response.text();
+      useMatches(songs.readMatches(JSON.parse(json)));
+      if (cache) await cache.put(matchesUrl, new Response(json));
+      else localStorage.setItem(matchesCache, json);
+    } catch { /* The last successfully loaded catalog remains searchable offline. */ }
+    finally {
+      clearTimeout(deadline);
+      refreshing = false;
+    }
+  }
 
   function persist() {
     try {
@@ -125,7 +176,8 @@
   // Vimeo returns its current CDN thumbnail in oEmbed. Resolve it once per launch.
   function loadVimeoArtwork() {
     if (navigator.onLine === false) return;
-    for (const track of catalog) {
+    for (const track of window.AirsetCatalog) {
+      if (byVideo.get(videoKey(track)) !== track) continue;
       if (track.provider !== 'vimeo' || track.artwork || pendingArtwork.has(track.id)) continue;
       pendingArtwork.add(track.id);
       providers.metadata(track).then(({ artwork }) => {
@@ -151,31 +203,9 @@
     failedArtwork.clear();
     updateCoverImages();
     loadVimeoArtwork();
+    refreshMatches();
   });
 
-  function sourceIcon(source) {
-    return '<span class="source-icon ' + esc(source) + '">' + icon(source) + '</span>';
-  }
-  function filterBar() {
-    return (
-      '<div class="filters" aria-label="Filter by video source">' +
-      ['all', ...Object.keys(sourceNames)]
-        .map(
-          (id) =>
-            '<button class="filter ' +
-            (filter === id ? 'selected' : '') +
-            '" data-filter="' +
-            esc(id) +
-            '" aria-pressed="' +
-            (filter === id) +
-            '">' +
-            esc(sourceNames[id] || 'All') +
-            '</button>',
-        )
-        .join('') +
-      '</div>'
-    );
-  }
   function row(t, context = 'list') {
     const id = esc(key(t));
     return (
@@ -197,15 +227,8 @@
       '</strong><small>' +
       esc(t.artist || sourceNames[t.provider]) +
       '</small></span></button>' +
-      '<span class="source-label" title="' +
-      esc(sourceNames[t.provider]) +
-      '">' +
-      sourceIcon(t.provider) +
-      '<span>' +
-      esc(sourceNames[t.provider]) +
-      '</span></span>' +
       '<span class="time-label">' +
-      (t.duration ? time(t.duration) : '') +
+      (songs.length(t) ? time(songs.length(t)) : '') +
       '</span>' +
       '<button class="icon-button ' +
       (saved(t) ? 'saved' : '') +
@@ -238,9 +261,10 @@
   }
   const rows = (list) =>
     list.length
-      ? '<div class="tracks">' + list.map((t) => row(t)).join('') + '</div>'
-      : empty('No tracks here yet', 'Try another source or add a music link.');
-  const totalMinutes = (list) => Math.round(list.reduce((n, t) => n + (t.duration || 0), 0) / 60);
+      ? '<div class="tracks">' + list.slice(0, rowLimit).map((t) => row(t)).join('') + '</div>' +
+        (list.length > rowLimit ? '<button class="pill-button secondary" data-action="more">Show more songs</button>' : '')
+      : empty('No tracks here yet', 'Add a music link to your library.');
+  const totalMinutes = (list) => Math.round(list.reduce((n, t) => n + songs.length(t), 0) / 60);
   const trackCount = (list) => list.length + (list.length === 1 ? ' track' : ' tracks');
   function nav() {
     $('#main-nav').innerHTML = navItems
@@ -253,19 +277,6 @@
           '">' +
           icon(glyph) +
           title +
-          '</button>',
-      )
-      .join('');
-    $('#source-nav').innerHTML = Object.entries(sourceNames)
-      .map(
-        ([id, title]) =>
-          '<button class="nav-button ' +
-          (view === id ? 'active' : '') +
-          '" data-view="' +
-          id +
-          '">' +
-          sourceIcon(id) +
-          esc(title) +
           '</button>',
       )
       .join('');
@@ -304,7 +315,7 @@
           '</button>',
       )
       .join('');
-    visibleTracks = catalog.filter((t) => filter === 'all' || filter === t.provider);
+    visibleTracks = catalog;
     return (
       '<h1>Discover</h1><section class="hero" aria-label="Featured mix, After Hours"><img class="hero-art" alt="" src="art/hero.jpg"><div class="hero-copy">' +
       '<p class="eyebrow">' +
@@ -320,63 +331,13 @@
           genreCards +
           '</div>'
         : '') +
-      '<div class="section-heading"><h2>Track library</h2>' +
-      filterBar() +
-      '</div>' +
+      '<div class="section-heading"><h2>Track library</h2></div>' +
       rows(visibleTracks)
     );
   }
-  function externalSearchUrl(source, query) {
-    const q = encodeURIComponent(query);
-    return {
-      youtube: 'https://www.youtube.com/results?search_query=' + q,
-      vimeo: 'https://vimeo.com/search?q=' + q,
-      dailymotion: 'https://www.dailymotion.com/search/' + q + '/videos',
-    }[source];
-  }
-  function searchAdapter(source) {
-    if (source === 'youtube') return window.airsetSearchYouTube;
-    if (source === 'dailymotion') return providers.searchDailymotion;
-  }
-  function updateSearch(delay = 0) {
-    clearTimeout(searchTimer);
-    searchController?.abort();
-    const query = search.value.trim(),
-      source = searchSource;
-    const adapter = searchAdapter(source);
-    if (!query || !adapter || providers.parse(query)) return;
-    const cacheKey = source + ' ' + query;
-    if (searchCache.has(cacheKey)) {
-      remoteSearch = { query, source, status: 'done', results: searchCache.get(cacheKey) };
-      return;
-    }
-    const request = { query, source, status: 'loading', results: [] };
-    remoteSearch = request;
-    const controller = new AbortController();
-    searchController = controller;
-    searchTimer = setTimeout(async () => {
-      try {
-        const result =
-          source === 'dailymotion'
-            ? await adapter(query, { signal: controller.signal })
-            : await adapter(query);
-        if (controller.signal.aborted) return;
-        request.results = result
-          .filter((t) => t && t.provider === source && t.title && providers.parse(providers.watchUrl(t)))
-          .map((t) => tracks.get(key(t)) || t);
-        request.status = 'done';
-        if (searchCache.size >= 16) searchCache.delete(searchCache.keys().next().value);
-        searchCache.set(cacheKey, request.results);
-      } catch {
-        if (controller.signal.aborted) return;
-        request.status = 'error';
-      }
-      if (view === 'search' && remoteSearch === request) renderPage();
-    }, delay);
-  }
   function searchPage() {
     const query = search.value.trim();
-    const terms = query.toLocaleLowerCase().split(/\s+/);
+    const terms = songs.normalize(query).split(/\s+/);
     if (providers.parse(query))
       return (
         '<h1>Music link</h1>' +
@@ -387,72 +348,13 @@
           'Open link',
         )
       );
-    const tabs =
-      '<div class="filters search-sources" aria-label="Search in">' +
-      ['library', 'youtube', 'vimeo', 'dailymotion']
-        .map(
-          (id) =>
-            '<button class="filter ' +
-            (searchSource === id ? 'selected' : '') +
-            '" data-search-source="' +
-            id +
-            '" aria-pressed="' +
-            (searchSource === id) +
-            '">' +
-            (sourceNames[id] || 'Library') +
-            '</button>',
-        )
-        .join('') +
-      '</div>';
-    if (searchSource === 'library') {
-      visibleTracks = [...tracks.values()].filter((t) =>
-        terms.every((term) =>
-          (t.title + ' ' + t.artist + ' ' + (t.genre || '') + ' ' + sourceNames[t.provider])
-            .toLocaleLowerCase()
-            .includes(term),
-        ),
-      );
-      return (
-        '<h1>Search</h1>' +
-        tabs +
-        (visibleTracks.length
-          ? rows(visibleTracks)
-          : empty('No matching tracks', 'Choose a video service above to search beyond your library.'))
-      );
-    }
-    const source = sourceNames[searchSource];
-    const link =
-      '<div class="external-search"><a href="' +
-      esc(externalSearchUrl(searchSource, query)) +
-      '" target="_blank" rel="noopener">Search on ' +
-      source +
-      icon('external') +
-      '</a></div>';
-    if (!searchAdapter(searchSource)) {
-      visibleTracks = [];
-      return (
-        '<h1>Search</h1>' +
-        tabs +
-        '<p class="dialog-copy">Open ' +
-        source +
-        ' search to find a video and add it to Airset.</p>' +
-        link
-      );
-    }
-    const result = remoteSearch;
-    visibleTracks = result.source === searchSource && result.query === query ? result.results : [];
-    const status =
-      result.status === 'error'
-        ? empty(
-            'Search is unavailable',
-            'Retry the search or open ' + source + ' below.',
-            'retry-search',
-            'Retry',
-          )
-        : result.status === 'loading'
-          ? '<p class="dialog-copy" role="status">Searching ' + source + '…</p>'
-          : empty('No tracks found', 'Try a different artist or title.');
-    return '<h1>Search</h1>' + tabs + (visibleTracks.length ? rows(visibleTracks) : status) + link;
+    visibleTracks = [...tracks.values()].filter((track) => {
+      const text = songs.normalize([track.title, track.artist, track.genre].join(' '));
+      return terms.every((term) => text.includes(term));
+    });
+    return '<h1>Search</h1>' + (visibleTracks.length
+      ? rows(visibleTracks)
+      : empty('No matching tracks', 'Try another title or artist, or add a music link.', 'import', 'Add link'));
   }
   function preserveButtonFocus() {
     const button = document.activeElement?.closest('button');
@@ -475,6 +377,20 @@
     };
   }
   function renderPage() {
+    if (view === 'review') {
+      if (!showingReview) {
+        showingReview = true;
+        visibleTracks = [];
+        content.innerHTML = '<div class="page"></div>';
+        window.AirsetReview.render(content.firstElementChild);
+      }
+      nav();
+      return;
+    }
+    if (showingReview) {
+      showingReview = false;
+      window.AirsetReview.leave();
+    }
     const restoreFocus = preserveButtonFocus();
     let html;
     if (view === 'discover') html = discover();
@@ -488,13 +404,10 @@
         title = 'After Hours';
         list = featured;
         description = 'Featured mix';
-      } else if (view.startsWith('collection-')) {
+      } else {
         title = view.slice(11);
         list = catalog.filter((t) => t.genre === title);
         description = 'Collection';
-      } else {
-        title = sourceNames[view];
-        list = [...tracks.values()].filter((t) => t.provider === view);
       }
       visibleTracks = list;
       html =
@@ -534,9 +447,7 @@
   function navigate(id) {
     if (panel) closePanel();
     view = id;
-    filter = 'all';
-    clearTimeout(searchTimer);
-    searchController?.abort();
+    rowLimit = 100;
     if (id !== 'search') search.value = '';
     renderPage();
     content.scrollTop = 0;
@@ -584,9 +495,15 @@
     all('.seek').forEach((n) => {
       n.max = String(max || 1);
       n.value = String(Math.min(currentTime, max));
+      n.setAttribute('aria-label', mode === 'video' ? 'Seek video' : 'Seek song');
       n.disabled = !max || (mode === 'audio' && !audio.currentSrc) || (mode === 'video' && !video);
       n.style.setProperty('--progress', (max ? (100 * currentTime) / max : 0) + '%');
     });
+    if (max > 0 && navigator.mediaSession?.setPositionState) {
+      try {
+        navigator.mediaSession.setPositionState({ duration: max, position: Math.min(currentTime, max), playbackRate: 1 });
+      } catch { /* Some WebViews expose only part of Media Session. */ }
+    }
   }
   function syncPlayer() {
     if (!current) return;
@@ -624,6 +541,8 @@
     generation++;
     clearTimeout(mountTimer);
     activeAudioGeneration = -1;
+    pendingSeek = null;
+    clearTimeout(boundaryTimer);
     const previousVideo = video;
     video = null;
     previousVideo?.destroy();
@@ -651,11 +570,12 @@
   }
   async function startAudio(at = 0, autoplay = true, forceNative = false) {
     if (!current) return;
+    if (autoplay) window.AirsetReview?.stopPreview();
     const epoch = resetMedia();
     mode = 'audio';
     position = Math.max(0, at);
-    pendingSeek = position;
-    duration = current.duration || 0;
+    pendingSeek = songs.sourceTime(current, position);
+    duration = songs.length(current);
     audioNativeTried = forceNative;
     if (panel === 'player') renderPlayer();
     if (!autoplay) {
@@ -683,10 +603,16 @@
     }
     if (epoch !== generation) return;
     activeAudioGeneration = epoch;
+    audio.preload = pendingSeek > 0 ? 'auto' : 'none';
     audio.src = src;
     mountTimer = setTimeout(() => {
       if (epoch === generation && playback === 'loading') recoverAudio();
     }, 22000);
+    // Load and seek before sounding the first sample of a video with an intro.
+    if (pendingSeek > 0) audio.load();
+    else playAudio(epoch);
+  }
+  async function playAudio(epoch) {
     try {
       await audio.play();
     } catch (err) {
@@ -711,29 +637,25 @@
   });
   audio.addEventListener('loadedmetadata', () => {
     if (activeAudioGeneration !== generation) return;
-    if (Number.isFinite(audio.duration)) duration = audio.duration;
-    if (pendingSeek && duration) {
-      try {
-        audio.currentTime = Math.min(pendingSeek, Math.max(0, duration - 0.2));
-      } catch {}
-    }
-    pendingSeek = 0;
+    if (!current.musicSegments && Number.isFinite(audio.duration)) duration = audio.duration;
+    if (pendingSeek > 0) seekMedia(pendingSeek);
+    if (audio.preload === 'auto' && playback === 'loading') playAudio(generation);
+    pendingSeek = null;
     syncTime();
   });
   audio.addEventListener('timeupdate', () => {
-    if (activeAudioGeneration === generation) {
-      if (!pendingSeek) position = audio.currentTime;
-      syncTime();
-    }
+    observeAudio();
   });
   audio.addEventListener('playing', () => {
     if (activeAudioGeneration === generation) {
       setPlayback('playing');
       recordPlay();
+      observeAudio();
     }
   });
   audio.addEventListener('pause', () => {
-    if (activeAudioGeneration === generation && !audio.ended && !audio.error && audio.paused)
+    clearTimeout(boundaryTimer);
+    if (activeAudioGeneration === generation && playback !== 'ended' && !audio.ended && !audio.error && audio.paused)
       setPlayback('paused');
   });
   audio.addEventListener('ended', () => {
@@ -745,6 +667,8 @@
     else {
       position = duration;
       setPlayback('ended');
+      if (mode === 'video') video?.pause();
+      else audio.pause();
     }
   }
   function selectTrack(t, list) {
@@ -752,21 +676,46 @@
     rememberTrack(t);
     current = t;
     queue = list.length ? [...list] : [t];
-    duration = t.duration || 0;
+    duration = songs.length(t);
     position = 0;
     if (panel === 'import' || panel === 'queue') closePanel(false);
     renderPage();
     if (mode === 'video') startVideo(0);
     else startAudio(0);
   }
-  function setPosition(value) {
-    position = Math.min(Math.max(0, value), duration || value);
-    if (mode === 'video') video?.seek?.(position);
+  function seekMedia(raw) {
+    if (mode === 'video') video?.seek(raw);
     else if (audio.currentSrc && audio.readyState) {
       try {
-        audio.currentTime = position;
+        audio.currentTime = raw;
       } catch {}
-    } else pendingSeek = position;
+    } else pendingSeek = raw;
+  }
+  function observeAudio() {
+    clearTimeout(boundaryTimer);
+    const raw = audio.currentTime;
+    if (activeAudioGeneration !== generation || pendingSeek !== null || audio.seeking ||
+        !Number.isFinite(raw) || playback === 'ended' || playback === 'error') return;
+    const clock = songs.songTime(current, raw);
+    position = clock.elapsed;
+    if (clock.ended && playback !== 'paused') {
+      ended();
+      return;
+    }
+    if (clock.seek !== undefined) {
+      seekMedia(clock.seek);
+    } else if (!audio.paused && clock.boundary && audio.playbackRate > 0) {
+      // timeupdate can be several hundred milliseconds apart. Recheck the media clock at the cut.
+      boundaryTimer = setTimeout(observeAudio, Math.max(10, (clock.boundary - raw) * 1000 / audio.playbackRate));
+    }
+    syncTime();
+  }
+  function setPosition(value) {
+    if (!Number.isFinite(value)) return;
+    position = Math.min(Math.max(0, value), duration || value);
+    if (playback === 'ended' && position < duration) setPlayback('paused');
+    clearTimeout(boundaryTimer);
+    seekMedia(mode === 'video' ? position : songs.sourceTime(current, position));
     syncTime();
   }
   function previous() {
@@ -790,11 +739,12 @@
   }
   function requestPlay() {
     if (!current || playback === 'playing' || playback === 'loading') return;
+    window.AirsetReview?.stopPreview();
+    if (playback === 'ended' || (duration > 0 && position >= duration)) setPosition(0);
     if (mode === 'video') {
       if (video && playback !== 'error') video.play();
       else startVideo(position);
     } else {
-      if (playback === 'ended') position = 0;
       if (!audio.currentSrc || playback === 'error') startAudio(position);
       else {
         const epoch = generation;
@@ -809,6 +759,9 @@
     if (playback === 'playing' || playback === 'loading') requestPause();
     else requestPlay();
   }
+  window.airsetPauseForReview = () => {
+    if (playback === 'playing' || playback === 'loading') requestPause();
+  };
 
   function openPanel(name, wide = false) {
     if (!modal.open) {
@@ -833,7 +786,7 @@
     modal.close();
     $('#modal-body').replaceChildren();
     nav();
-    if (leavingVideo) startAudio(position, resume && shouldPlay);
+    if (leavingVideo) listenFromVideo(resume && shouldPlay);
     if (dialogInitiator?.isConnected) dialogInitiator.focus({ preventScroll: true });
   }
   function dialogHead(title) {
@@ -851,6 +804,7 @@
     modal.classList.toggle('wide', watching);
     const source = sourceNames[current.provider];
     const creditUrl = httpsUrl(current.licenseUrl);
+    const discogs = httpsUrl(current.discogsUrl);
     const credit = current.credit
       ? '<p class="credit">' +
         esc(current.credit) +
@@ -871,16 +825,9 @@
       '">' +
       icon('video') +
       'Video</button></div>';
-    const videoQueue =
-      watching && queue.length > 1
-        ? '<div class="video-queue-controls"><button class="video-button" data-action="prev">' +
-          icon('previous') +
-          'Previous</button><button class="video-button" data-action="next">Next' +
-          icon('next') +
-          '</button></div>'
-        : '';
     const controls =
-      '<div class="big-timeline"><span class="elapsed"></span><input type="range" class="seek" min="0" step="0.1" value="0" aria-label="Seek audio"><span class="duration"></span></div>' +
+      '<div class="big-timeline"><span class="elapsed"></span><input type="range" class="seek" min="0" step="0.1" value="0" aria-label="Seek ' +
+      (watching ? 'video' : 'song') + '"><span class="duration"></span></div>' +
       '<div class="player-controls"><button class="icon-button" data-action="prev" aria-label="Previous track">' +
       icon('previous') +
       '</button><button class="play-button" data-action="play" aria-label="Play"></button><button class="icon-button" data-action="next" aria-label="Next track">' +
@@ -895,7 +842,7 @@
       '</h3><p>' +
       esc(current.artist || source) +
       '</p></div>' +
-      (watching ? videoQueue : controls) +
+      controls +
       '<p class="audio-status" role="status"></p><div class="player-links">' +
       '<a data-open-video href="' +
       esc(providers.watchUrl(current)) +
@@ -903,6 +850,7 @@
       esc(source) +
       icon('external') +
       '</a>' +
+      (discogs ? '<a href="' + esc(discogs) + '" target="_blank" rel="noopener">Discogs' + icon('external') + '</a>' : '') +
       (httpsUrl(current.audioSource)
         ? '<a href="' +
           esc(current.audioSource) +
@@ -919,17 +867,34 @@
     openPanel('player', mode === 'video');
     renderPlayer();
   }
-  function startVideo(at = position) {
+  function listenFromVideo(autoplay) {
+    const clock = songs.songTime(current, position);
+    startAudio(clock.elapsed, autoplay && !clock.ended);
+    if (clock.ended) {
+      if (autoplay) ended();
+      else setPlayback('ended');
+    }
+  }
+  function startVideo(at = 0, autoplay = true) {
     if (!current) return;
+    if (autoplay) window.AirsetReview?.stopPreview();
     const epoch = resetMedia();
     mode = 'video';
     position = at;
+    duration = current.duration || 0;
     problem = '';
     playback = 'loading';
     openPanel('player', true);
     renderPlayer();
     video = providers.mount($('#video-mount'), current, {
       startTime: at,
+      autoplay,
+      onDuration(seconds) {
+        if (epoch === generation && Number.isFinite(seconds) && seconds > 0) {
+          duration = seconds;
+          syncTime();
+        }
+      },
       onTime(seconds) {
         if (epoch === generation && Number.isFinite(seconds)) {
           position = seconds;
@@ -937,7 +902,8 @@
         }
       },
       onState(state) {
-        if (epoch !== generation) return;
+        if (epoch !== generation || state === 'ended') return;
+        if (playback === 'ended' && state === 'paused') return;
         clearTimeout(mountTimer);
         if (state === 'playing') recordPlay();
         setPlayback(state === 'ready' ? 'paused' : state);
@@ -1001,7 +967,7 @@
         feedback.textContent = '';
         return;
       }
-      const known = tracks.get(key(parsed));
+      const known = byVideo.get(videoKey(parsed));
       if (known && (!parsed.hash || parsed.hash === known.hash || catalog.includes(known))) {
         meta = known;
         titleInput.closest('label').hidden = catalog.includes(known);
@@ -1032,8 +998,7 @@
         field.focus();
         return;
       }
-      const id = key(parsed),
-        existing = tracks.get(id);
+      const existing = byVideo.get(videoKey(parsed));
       const title = $('#link-title').value.trim();
       const track = existing || {
         ...parsed,
@@ -1042,8 +1007,10 @@
         artwork: meta?.artwork || '',
         duration: meta?.duration || 0,
       };
+      const id = key(track);
       if (!existing) {
         tracks.set(id, track);
+        byVideo.set(videoKey(track), track);
         library.imports.push(track);
       }
       const editable = library.imports.includes(track);
@@ -1082,8 +1049,8 @@
 
   function action(id) {
     switch (id) {
-      case 'retry-search':
-        updateSearch();
+      case 'more':
+        rowLimit += 100;
         renderPage();
         break;
       case 'import':
@@ -1123,10 +1090,13 @@
         toggleSaved(current);
         break;
       case 'watch':
-        if (mode !== 'video' || playback === 'error') startVideo(position);
+        if (mode !== 'video') {
+          const raw = position > 0 && position < duration ? songs.sourceTime(current, position) : 0;
+          startVideo(raw, playback !== 'paused');
+        } else if (playback === 'error') startVideo(position);
         break;
       case 'listen':
-        if (mode === 'video') startAudio(position, true);
+        if (mode === 'video') listenFromVideo(playback !== 'paused' && playback !== 'ended');
         break;
     }
   }
@@ -1138,14 +1108,7 @@
     if (!target || target.disabled) return;
     if (target.dataset.action) action(target.dataset.action);
     else if (target.dataset.view) navigate(target.dataset.view);
-    else if (target.dataset.searchSource) {
-      searchSource = target.dataset.searchSource;
-      updateSearch();
-      renderPage();
-    } else if (target.dataset.filter) {
-      filter = target.dataset.filter;
-      renderPage();
-    } else if (target.dataset.track)
+    else if (target.dataset.track)
       selectTrack(
         findTrack(target.dataset.track),
         target.dataset.context === 'queue' ? queue : visibleTracks,
@@ -1171,14 +1134,13 @@
       closePanel();
   });
   search.addEventListener('input', () => {
+    rowLimit = 100;
     if (search.value.trim()) {
       if (view !== 'search') {
         priorView = view;
-        searchSource = 'library';
       }
       view = 'search';
     } else view = priorView;
-    updateSearch(650);
     renderPage();
     content.scrollTop = 0;
   });
@@ -1239,4 +1201,5 @@
   renderPage();
   syncPlayer();
   loadVimeoArtwork();
+  refreshMatches(true);
 })();

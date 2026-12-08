@@ -110,31 +110,7 @@
     return formatMetadata(await publicJSON(url), track.provider);
   }
 
-  async function searchDailymotion(query, { signal } = {}) {
-    const text = String(query || '')
-      .trim()
-      .slice(0, 160);
-    if (!text) return [];
-    const params = new URLSearchParams({
-      channel: 'music',
-      search: text,
-      sort: 'relevance',
-      flags: 'no_live',
-      limit: '10',
-      fields: dmFields,
-    });
-    const data = await publicJSON('https://api.dailymotion.com/videos?' + params, signal);
-    return (data.list || [])
-      .filter((item) => dmId.test(item.id) && item.allow_embed && item.title)
-      .map((item) => ({
-        provider: 'dailymotion',
-        id: item.id,
-        genre: 'Music',
-        ...formatMetadata(item, 'dailymotion'),
-      }));
-  }
-
-  function embedUrl(track, startTime = 0) {
+  function embedUrl(track, startTime = 0, autoplay = true) {
     watchUrl(track);
     let url;
     const start = Math.max(0, Math.floor(Number(startTime) || 0));
@@ -143,7 +119,7 @@
       url.search = new URLSearchParams({
         enablejsapi: '1',
         playsinline: '1',
-        autoplay: '1',
+        autoplay: autoplay ? '1' : '0',
         start: String(start),
       });
       // WKWebView hosts the interface using loadHTMLString with the app's HTTPS base URL.
@@ -154,7 +130,7 @@
     } else if (track.provider === 'vimeo') {
       url = new URL('https://player.vimeo.com/video/' + track.id);
       if (track.hash) url.searchParams.set('h', track.hash);
-      url.searchParams.set('autoplay', '1');
+      url.searchParams.set('autoplay', autoplay ? '1' : '0');
       url.searchParams.set('playsinline', '1');
       url.searchParams.set('dnt', '1');
       if (start) url.hash = 't=' + start + 's';
@@ -207,7 +183,7 @@
     media.preload = 'metadata';
     media.setAttribute('aria-label', track.title || 'Dailymotion video');
     let active = true;
-    let wantsPlay = true;
+    let wantsPlay = options.autoplay !== false;
     let pendingTime = Math.max(0, Number(options.startTime) || 0);
 
     function fallback() {
@@ -242,6 +218,7 @@
     media.addEventListener('loadedmetadata', () => {
       if (!active) return;
       if (pendingTime) seek(pendingTime);
+      options.onDuration?.(media.duration);
       options.onState?.('ready');
       if (wantsPlay) play();
     });
@@ -294,7 +271,7 @@
     let clock;
     let readinessTimeout;
     let start = Math.max(0, Number(options.startTime) || 0);
-    let wantsPlay = true;
+    let wantsPlay = options.autoplay !== false;
     const frame = document.createElement('iframe');
 
     function report(state) {
@@ -329,6 +306,10 @@
       if (!active) return;
       clearTimeout(readinessTimeout);
       ready = true;
+      if (youtube) options.onDuration?.(player.getDuration());
+      else if (options.onDuration) player.getDuration().then((n) => {
+        if (active) options.onDuration(n);
+      }).catch(() => {});
       report('ready');
       if (start) seek(start);
       if (wantsPlay) play();
@@ -345,7 +326,7 @@
       frame.remove();
     }
 
-    frame.src = embedUrl(track, start);
+    frame.src = embedUrl(track, start, wantsPlay);
     frame.title = (track.title || names[track.provider]) + ' video player';
     frame.allow = 'autoplay; fullscreen; picture-in-picture; encrypted-media; web-share';
     frame.allowFullscreen = true;
@@ -410,7 +391,6 @@
     watchUrl,
     embedUrl,
     metadata,
-    searchDailymotion,
     mount,
   });
 })();

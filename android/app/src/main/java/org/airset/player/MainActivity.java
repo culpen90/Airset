@@ -44,11 +44,7 @@ public final class MainActivity extends Activity {
             " if(!r.ok) throw Error('A separate audio stream is unavailable');" +
             " return (await r.json()).url; };" +
             "window.airsetResolveAudio = url => resolveTrack('resolve', url);" +
-            "window.airsetResolveVideo = url => resolveTrack('video', url);" +
-            "window.airsetSearchYouTube = async function(query) {" +
-            " const r = await fetch('/api/search?q=' + encodeURIComponent(query)," +
-            " {headers:{'X-Airset-Request':'local'}, cache:'no-store'});" +
-            " if(!r.ok) throw Error('Search unavailable'); return r.json(); }; })();";
+            "window.airsetResolveVideo = url => resolveTrack('video', url); })();";
 
     private FrameLayout root;
     private WebView library;
@@ -170,7 +166,8 @@ public final class MainActivity extends Activity {
     }
 
     private static boolean isCreditSite(Uri uri) {
-        return isHost(uri, "creativecommons.org") || isHost(uri, "archive.org")
+        return (isHost(uri, "github.com") && "/culpen90/Airset/issues/new".equals(uri.getPath()))
+                || isHost(uri, "discogs.com") || isHost(uri, "creativecommons.org") || isHost(uri, "archive.org")
                 || isHost(uri, "incompetech.com") || isHost(uri, "npr.org")
                 || isHost(uri, "freemusicarchive.org") || isHost(uri, "chriszabriskie.com");
     }
