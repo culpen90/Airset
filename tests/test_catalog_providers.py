@@ -16,6 +16,7 @@ class ProviderTests(unittest.TestCase):
             ("Sign in to confirm you’re not a bot", p.RunnerLimited, "runner sign-in bot check; cooling down"),
             ("Unable to download webpage: HTTP Error 429: Too Many Requests", p.RunnerLimited, "runner rate limited (HTTP 429); cooling down"),
             ("Private video. Sign in if you've been granted access", p.UploadUnavailable, "private upload"),
+            ("WARNING: thumbnail request got HTTP Error 429\nERROR: Private video", p.UploadUnavailable, "private upload"),
             ("This video has been removed by the uploader", p.UploadUnavailable, "removed upload"),
             ("Video unavailable", p.LookupFailed, "provider reports video unavailable (cause unspecified)"),
             ("HTTP Error 403: Forbidden", p.LookupFailed, "HTTP 403"),

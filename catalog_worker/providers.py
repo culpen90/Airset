@@ -51,17 +51,20 @@ def _extract_error(stderr, youtube):
     # Only return our own labels and a three-digit status. Provider output can
     # include signed URLs, headers, arbitrary titles, filesystem paths or tokens.
     message = stderr.decode("utf-8", "replace").casefold().replace("’", "'")
-    if youtube and re.search(r"sign in to confirm (?:that )?you(?:'re| are) not a bot", message):
+    # A warning from an optional subrequest can precede a different final
+    # error. Only a terminal error should put the whole provider on cooldown.
+    terminal = "\n".join(line for line in message.splitlines() if line.lstrip().startswith("error:")) or message
+    if youtube and re.search(r"sign in to confirm (?:that )?you(?:'re| are) not a bot", terminal):
         return RunnerLimited("runner sign-in bot check; cooling down")
-    status = re.search(r"\bhttp(?: error)?\s*[: ]\s*([1-5][0-9]{2})\b", message)
-    if youtube and re.search(r"\bhttp(?: error)?\s*[: ]\s*429\b", message):
+    status = re.search(r"\bhttp(?: error)?\s*[: ]\s*([1-5][0-9]{2})\b", terminal)
+    if youtube and status and status[1] == "429":
         return RunnerLimited("runner rate limited (HTTP 429); cooling down")
-    if re.search(r"private video|(?:video|recording) is private", message):
+    if re.search(r"private video|(?:video|recording) is private", terminal):
         return UploadUnavailable("private upload")
     if re.search(r"has been (?:removed|deleted|taken down)|(?:video|upload) (?:was deleted|does not exist)"
-                 r"|account associated with this video has been terminated", message):
+                 r"|account associated with this video has been terminated|no longer available due to a copyright claim", terminal):
         return UploadUnavailable("removed upload")
-    if re.search(r"not available in your country|blocked (?:in|it in) your country", message):
+    if re.search(r"not (?:made this video )?available in your country|blocked (?:in|it in) your country", terminal):
         return UploadUnavailable("unavailable in worker region")
     if re.search(r"sign in to confirm your age|members.only (?:content|video)|only available to members"
                  r"|join this channel to get access|password.protected", message):
@@ -80,7 +83,7 @@ def _extract_error(stderr, youtube):
         return LookupFailed("provider requires an additional playback token")
     if re.search(r"requested format is not available|no video formats|only images are available", message):
         return LookupFailed("no playable formats returned")
-    if "not available" in message or "video unavailable" in message:
+    if re.search(r"not available|video (?:is )?unavailable", message):
         return LookupFailed("provider reports video unavailable (cause unspecified)")
     if re.search(r"unable to extract|unable to parse|invalid json", message):
         return LookupFailed("could not parse provider response")
