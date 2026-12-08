@@ -1,13 +1,23 @@
 """Run one bounded catalog batch from the repository root."""
 import argparse
+from collections import Counter
 import hashlib
-import json
+import os
 from pathlib import Path
 import time
 
 from . import reviews
-from .database import Database, encode, exclusive, write
-from .discogs import FeedRateLimit, RandomFeed
+from .database import Database, encode, exclusive
+from .feeds import Sources
+
+
+IDENTITY = ("songKey", "artist", "title", "genre", "discogsUrl", "musicbrainzUrl", "musicbrainzId",
+            "openMusicUrl", "openMusicId", "isrc", "recordingDisambiguation", "metadataSource",
+            "metadataReadAt", "trackSeconds")
+
+
+def identity(song):
+    return {k: song[k] for k in IDENTITY if k in song}
 
 
 def proposal(song, candidate, analysis, lookup_errors):
@@ -16,7 +26,7 @@ def proposal(song, candidate, analysis, lookup_errors):
     ranges = [[a, b] for a, b in ranges if b > a]
     if not ranges:
         return None
-    result = {k: song[k] for k in ("songKey", "title", "artist", "genre", "discogsUrl")}
+    result = identity(song)
     for field in ("provider", "id", "duration", "audioKbps", "videoHeight", "audioScore", "videoScore", "qualityScore"):
         result[field] = candidate[field]
     if candidate.get("artwork", "").startswith("https://") and "?" not in candidate["artwork"]:
@@ -52,42 +62,44 @@ def process(db, song, attempts, discover, detect):
     if errors and attempts < 3:
         return "deferred"
     state = "unavailable" if errors else "unmatched"
-    db.save(key, status=state, discogsUrl=song["discogsUrl"], artist=song["artist"], title=song["title"])
+    db.save(key, status=state, **{k: v for k, v in identity(song).items() if k != "songKey"})
     return state
 
 
 def batch(db, args):
     from .providers import discover
     from .segments import detect_segments
-    feed = RandomFeed()
-    cooldown = db.root / "feed.json"
-    resume = json.loads(cooldown.read_text()).get("retryAfter", 0) if cooldown.exists() else 0
+    feed = Sources(db)
     # Final interrupted attempts are terminal once their lease expires.
     for key, row in list(db.records.items()):
         if row["status"] == "deferred" and row["attempts"] >= 3 and row["retryAfter"] <= time.time():
             song = row["song"]
-            db.save(key, status="unavailable", discogsUrl=song["discogsUrl"], artist=song["artist"], title=song["title"])
+            db.save(key, status="unavailable", **{k: v for k, v in identity(song).items() if k != "songKey"})
+    outcomes, samples = Counter(), Counter()
     deadline = time.monotonic() + args.seconds
     for _ in range(args.count):
         if time.monotonic() >= deadline:
             break
         due = next((r for r in db.records.values() if r["status"] == "deferred"
                     and r["retryAfter"] <= time.time() and r["attempts"] < 3), None)
-        if not due and time.time() < resume:
-            print("Feed cooldown in effect. The next eligible batch will resume.", flush=True)
-            break
-        try:
-            song = due["song"] if due else feed.draw(db.records)
-        except FeedRateLimit as limit:
-            write(cooldown, encode({"retryAfter": int(time.time()) + limit.delay}) + "\n")
-            print(f"{limit} Saved this batch for the next run.", flush=True)
-            break
+        song = due["song"] if due else feed.draw()
         if not song:
             print("No fresh track in this draw.", flush=True)
             break
-        print("Checking", song["artist"], "—", song["title"], flush=True)
+        print("Checking", song.get("metadataSource", "discogs"), song["artist"], "—", song["title"], flush=True)
         state = process(db, song, due["attempts"] + 1 if due else 1, discover, detect_segments)
         print(state, flush=True)
+        outcomes[state] += 1
+        samples[song.get("metadataSource", "discogs")] += 1
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            print("## Catalog batch", file=out)
+            print("\n| Metadata source | Songs checked |\n|---|---:|", file=out)
+            for source in sorted(feed.adapters):
+                print(f"| {source} | {samples[source]} |", file=out)
+            print("\n| Outcome | Songs |\n|---|---:|", file=out)
+            for outcome in ("pending human review", "deferred", "unmatched", "unavailable"):
+                print(f"| {outcome} | {outcomes[outcome]} |", file=out)
 
 
 def main():

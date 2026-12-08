@@ -82,14 +82,43 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(read.call_count, 2)
 
     def test_rate_limit_survives_a_fresh_worker(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
+        from unittest.mock import Mock
         from catalog_worker.discogs import FeedRateLimit
-        from catalog_worker.__main__ import batch
+        from catalog_worker.feeds import Sources
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp))
-            with patch("catalog_worker.__main__.RandomFeed.draw", side_effect=FeedRateLimit(900)) as draw:
-                batch(db, SimpleNamespace(count=1, seconds=3))
-                batch(Database(Path(tmp)), SimpleNamespace(count=1, seconds=3))
-            self.assertEqual(draw.call_count, 1)
-            self.assertTrue((db.root / "feed.json").is_file())
+            adapter = Mock()
+            adapter.draw.side_effect = FeedRateLimit(900)
+            for _ in range(2):
+                self.assertIsNone(Sources(db, {"discogs": adapter}).draw())
+            self.assertEqual(adapter.draw.call_count, 1)
+
+    def test_metadata_sources_share_a_song_but_keep_versions(self):
+        from catalog_worker.feeds import Seen, key_for
+        base = {"artist": "North & South", "title": "Home", "trackSeconds": 185, "genre": "Music",
+                "openMusicUrl": "https://server.openmusic.app/album?id=abc", "openMusicId": "source-id"}
+        seen = Seen({})
+        seen.add(dict(base, songKey=key_for("openmusic", base)))
+        song = {"songKey": "x", "artist": "North and South", "title": "Home", "duration": 186}
+        self.assertTrue(seen.contains(song))
+        self.assertFalse(seen.contains(dict(song, title="Home (Live)")))
+        self.assertFalse(seen.contains(dict(song, duration=411)))
+        self.assertFalse(seen.contains(dict(song, recordingDisambiguation="different take")))
+
+    def test_one_unavailable_feed_allows_another_live_source(self):
+        from unittest.mock import Mock
+        from catalog_worker.feeds import Sources
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp))
+            down, live = Mock(), Mock()
+            down.draw.side_effect = OSError("offline")
+            live.draw.return_value = {"artist": "North", "title": "Home", "duration": 184, "genre": "Music",
+                                      "musicbrainzId": "id", "musicbrainzUrl": "https://musicbrainz.org/recording/id"}
+            feed = Sources(db, {"discogs": down, "musicbrainz": live})
+            while feed.order[0] != "discogs":
+                feed.order.rotate()
+            row = feed.draw()
+            self.assertEqual(row["metadataSource"], "musicbrainz")
+            state = json.loads((db.root / "feed.json").read_text())
+            self.assertIn("retryAfter", state["discogs"])
+            self.assertEqual(state["musicbrainz"]["lastSampledAt"], row["metadataReadAt"])
