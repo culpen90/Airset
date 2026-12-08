@@ -37,7 +37,19 @@ def proposal(song, candidate, analysis, lookup_errors):
     return result
 
 
-def process(db, song, attempts, discover, detect):
+class LookupReport:
+    """Count affected songs, including songs for which another provider supplied a match."""
+    def __init__(self):
+        self.causes = Counter()
+
+    def record(self, errors):
+        for cause in dict.fromkeys(errors):
+            if not self.causes[cause]:
+                print("Provider notice:", cause, flush=True)
+            self.causes[cause] += 1
+
+
+def process(db, song, attempts, discover, detect, report=None):
     from .segments import SegmentAnalysisError
     key = song["songKey"]
     # Record the claim first. Even an interrupted local run resumes with bounded backoff.
@@ -55,10 +67,12 @@ def process(db, song, attempts, discover, detect):
             continue
         draft = proposal(song, candidate, analysis, errors)
         if draft:
+            if report:
+                report.record(errors)
             db.save(key, status="pending", proposal=draft)
             return "pending human review"
-    if errors:
-        print("Incomplete searches:", ", ".join(errors[:6]), flush=True)
+    if report:
+        report.record(errors)
     if errors and attempts < 3:
         return "deferred"
     state = "unavailable" if errors else "unmatched"
@@ -76,6 +90,7 @@ def batch(db, args):
             song = row["song"]
             db.save(key, status="unavailable", **{k: v for k, v in identity(song).items() if k != "songKey"})
     outcomes, samples = Counter(), Counter()
+    report = LookupReport()
     deadline = time.monotonic() + args.seconds
     for _ in range(args.count):
         if time.monotonic() >= deadline:
@@ -87,7 +102,7 @@ def batch(db, args):
             print("No fresh track in this draw.", flush=True)
             break
         print("Checking", song.get("metadataSource", "discogs"), song["artist"], "—", song["title"], flush=True)
-        state = process(db, song, due["attempts"] + 1 if due else 1, discover, detect_segments)
+        state = process(db, song, due["attempts"] + 1 if due else 1, discover, detect_segments, report)
         print(state, flush=True)
         outcomes[state] += 1
         samples[song.get("metadataSource", "discogs")] += 1
@@ -100,6 +115,10 @@ def batch(db, args):
             print("\n| Outcome | Songs |\n|---|---:|", file=out)
             for outcome in ("pending human review", "deferred", "unmatched", "unavailable"):
                 print(f"| {outcome} | {outcomes[outcome]} |", file=out)
+            if report.causes:
+                print("\n| Provider notice | Songs affected |\n|---|---:|", file=out)
+                for cause, count in report.causes.most_common():
+                    print(f"| {cause} | {count} |", file=out)
 
 
 def main():

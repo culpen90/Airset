@@ -20,6 +20,16 @@ def issue(review_id, number=1, decision="approve", user_type="User"):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_provider_notices_report_the_cause_once_and_count_each_affected_song(self):
+        from unittest.mock import patch
+        from catalog_worker.__main__ import LookupReport
+        report = LookupReport()
+        with patch("builtins.print") as emit:
+            report.record(["youtube cooldown", "youtube cooldown"])
+            report.record(["youtube cooldown"])
+        self.assertEqual(emit.call_count, 1)
+        self.assertEqual(report.causes["youtube cooldown"], 2)
+
     def test_editions_share_a_key_and_named_mixes_remain_distinct(self):
         original = next(tracks(release()))
         self.assertEqual(original["songKey"], next(tracks(release(18, "A SONG")))["songKey"])
