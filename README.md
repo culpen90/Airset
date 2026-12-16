@@ -19,7 +19,21 @@ Search includes the shared approved catalog, starter tracks and links you saved.
 
 ## Review songs
 
-Open **Review**, audition the proposed song cut, and check each skipped section against the full video. Choose **Approve** if the recording and cuts are right, or **Reject** if something is wrong. The button opens a prefilled GitHub issue and advances to the next song on your device. Sign in, mark the listening checkbox and submit. If you closed the form early, open **Opened review forms** in Airset and choose **Return to queue** to try again. The first valid decision for that exact proposal counts. The reviewer earns 10 points for either decision and appears on the leaderboard once the worker records it. Each approved song links back to its human decision in the database.
+Open **Review**, audition the proposed song cut, and check each skipped section against the full video. Choose **Approve** if the recording and cuts are right, or **Reject** if something is wrong. The button opens a prefilled GitHub issue and advances to the next song on your device.
+
+Your decision and GitHub username will be public. Read the [data terms](catalog/LICENSE.md). If you agree, check both boxes to confirm you listened and grant the permissions below, then submit. Only the first valid decision for each proposal counts. Either decision earns 10 points on the leaderboard once recorded.
+
+If you closed the form early, choose **Opened review forms → Return to queue**. If you submitted a form from an older app, you can edit the open issue. After reading and accepting the terms, paste this line directly below the checked listening box at the top of the issue and save.
+
+```markdown
+- [x] I license my review under CC BY-NC 4.0 and grant commercial use only to culpen90 under the [Airset data terms v1](https://github.com/culpen90/Airset/blob/v1.1.2/catalog/LICENSE.md).
+```
+
+## Reuse the catalog
+
+Anyone can copy, analyze, adapt and share Airset’s original algorithm-generated data and public review contributions **for noncommercial purposes** under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). When sharing, credit Airset and its contributors, link to the source and license, and note any changes.
+
+**Only [culpen90](https://github.com/culpen90) has separate commercial permission** for the combined catalog. Reviewers keep their rights in their own contributions. The [data terms and example credit](catalog/LICENSE.md) explain what is covered. The grant excludes the software, media, artwork, third-party metadata and private libraries.
 
 ## Shared catalog
 

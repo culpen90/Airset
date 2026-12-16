@@ -811,6 +811,10 @@
         (creditUrl ? ' · <a href="' + esc(creditUrl) + '" target="_blank" rel="noopener">License</a>' : '') +
         '</p>'
       : '';
+    const dataCredit = current.songKey
+      ? '<p class="credit">Match and cut data by Airset and contributors · <a href="' +
+        esc(window.AirsetReviewForm.termsUrl) + '" target="_blank" rel="noopener">CC BY-NC 4.0</a></p>'
+      : '';
     const modes =
       '<div class="player-modes" aria-label="Playback mode"><button data-action="listen" class="' +
       (!watching ? 'active' : '') +
@@ -859,7 +863,7 @@
           '</a>'
         : '') +
       '</div>' +
-      credit;
+      credit + dataCredit;
     syncPlayer();
   }
   function showPlayer() {

@@ -41,7 +41,7 @@ function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }], 
       audios.push(a);
       return a;
     } } });
-  for (const file of ['songs.js', 'review.js'])
+  for (const file of ['matches.js', 'songs.js', 'review.js'])
     vm.runInContext(readFileSync(path.join(__dirname, '../web/', file), 'utf8'), ctx);
   return { root, api: window.AirsetReview, window, ctx, mounts, audios, pauses: () => pauses,
     press(action, gap, id, pointer = {}) {
@@ -52,15 +52,27 @@ function harness(pending = [proposal], scores = [{ login: 'sam', reviews: 3 }], 
     } };
 }
 
-test('decisions open an unchecked issue and scores reflect recorded reviews', async () => {
+test('both decisions disclose the public and personal grants and start unchecked', async () => {
   const { api, root } = harness();
   await api.render(root);
-  const links = [...root.innerHTML.matchAll(/href="(https:\/\/github.com[^"]+)"/g)].map(m => new URL(m[1].replaceAll('&amp;', '&')));
+  const terms = 'https://github.com/culpen90/Airset/blob/v1.1.2/catalog/LICENSE.md';
+  assert.ok(root.innerHTML.includes('href="' + terms + '"'));
+  assert.match(root.innerHTML, /GitHub username will be public/);
+  assert.match(root.innerHTML, /noncommercially with credit under CC BY-NC 4\.0/);
+  assert.match(root.innerHTML, /Only culpen90 gets separate commercial permission/);
+  const links = [...root.innerHTML.matchAll(/href="(https:\/\/github\.com\/culpen90\/Airset\/issues\/new[^"]+)"/g)]
+    .map(m => new URL(m[1].replaceAll('&amp;', '&')));
   assert.equal(links.length, 2);
   for (const [index, link] of links.entries()) {
     assert.equal(link.pathname, '/culpen90/Airset/issues/new');
     assert.equal(link.searchParams.get('title'), 'Airset review: ' + ['approve', 'reject'][index] + ' ' + proposal.reviewId);
-    assert.ok(link.searchParams.get('body').includes('- [ ] I checked the recording and its proposed audio cuts.'));
+    const body = link.searchParams.get('body');
+    assert.deepEqual(body.split('\n').filter(line => line.startsWith('- ')), [
+      '- [ ] I checked the recording and its proposed audio cuts.',
+      '- [ ] I license my review under CC BY-NC 4.0 and grant commercial use only to culpen90 ' +
+        'under the [Airset data terms v1](' + terms + ').',
+    ]);
+    assert.match(body, /GitHub username will be public/);
   }
   assert.match(root.innerHTML, /Track &lt;7&gt;/);
   assert.match(root.innerHTML, /30 pts/);

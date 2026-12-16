@@ -4,6 +4,7 @@
   const base = 'https://raw.githubusercontent.com/culpen90/Airset/main/catalog/';
   const providers = window.AirsetProviders;
   const songs = window.AirsetSongs;
+  const form = window.AirsetReviewForm;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -44,8 +45,9 @@
     const link = new URL('https://github.com/culpen90/Airset/issues/new');
     link.searchParams.set('title', 'Airset review: ' + decision + ' ' + row.reviewId);
     link.searchParams.set('body', [
-      '- [ ] I checked the recording and its proposed audio cuts.', '',
-      'Change [ ] to [x] after listening. Submit this issue to record your decision.',
+      ...form.checks, '',
+      'Your decision and GitHub username will be public. After listening, if you agree to both statements, ' +
+        'change both [ ] to [x] and submit this issue.',
     ].join('\n'));
     return link.href;
   }
@@ -210,7 +212,10 @@
       '<button class="review-btn" data-review="stop" hidden>Stop preview</button></div>' +
       '<div class="review-preview" hidden></div><p class="preview-status" role="status"></p>' +
       '<div class="review-decision"><h3>Record your decision</h3><p class="review-detail">' +
-      'Approve when the song, video and cuts match. Finish on GitHub by checking the listening box and submitting the issue.' +
+      'Approve if the recording and cuts match. To finish, check both boxes on GitHub and submit the issue.</p>' +
+      '<p class="review-detail">Your decision and GitHub username will be public. Anyone can reuse your review ' +
+      'noncommercially with credit under CC BY-NC 4.0. Only culpen90 gets separate commercial permission. ' +
+      '<a href="' + esc(form.termsUrl) + '" target="_blank" rel="noopener">Read the data terms</a>' +
       '</p><div class="review-actions">' +
       link('approve', 'Approve') + link('reject', 'Reject') + '</div></div></section>';
   }

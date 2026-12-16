@@ -6,8 +6,18 @@ import re
 from urllib.request import Request, urlopen
 
 TITLE = re.compile(r"Airset review: (approve|reject) ([0-9a-f]{32})")
-ATTEST = "- [x] I checked the recording and its proposed audio cuts."
 REPO = "culpen90/Airset"
+TERMS_VERSION = 1
+# Keep the terms a reviewer saw tied to the release that introduced this version.
+TERMS_URL = f"https://github.com/{REPO}/blob/v1.1.2/catalog/LICENSE.md"
+ATTEST = "- [x] I checked the recording and its proposed audio cuts."
+GRANT = ("- [x] I license my review under CC BY-NC 4.0 and grant commercial use only to culpen90 "
+         f"under the [Airset data terms v{TERMS_VERSION}]({TERMS_URL}).")
+
+
+def review_form():
+    # Bundle the same statements we validate, with neither box preselected.
+    return {"termsUrl": TERMS_URL, "checks": [line.replace("[x]", "[ ]", 1) for line in (ATTEST, GRANT)]}
 
 
 def github(path, *, body=None):
@@ -28,7 +38,9 @@ def apply(db, issues):
         if not match or "pull_request" in issue or issue.get("performed_via_github_app"):
             continue
         user = issue["user"]
-        if user["type"] != "User" or ATTEST not in (issue.get("body") or "").splitlines():
+        # Only the form's opening checkboxes count, never a quoted or fenced example.
+        lines = [line.replace("- [X] ", "- [x] ", 1) for line in (issue.get("body") or "").splitlines() if line.strip()]
+        if user["type"] != "User" or lines[:2] != [ATTEST, GRANT]:
             continue
         decision, review_id = match.groups()
         row = proposals.get(review_id)
@@ -37,7 +49,8 @@ def apply(db, issues):
         already_used = any(r.get("review", {}).get("issue") == issue["number"] for r in db.records.values())
         if already_used:
             continue
-        receipt = {"login": user["login"], "issue": issue["number"], "at": datetime.now(timezone.utc).isoformat()}
+        receipt = {"login": user["login"], "issue": issue["number"], "at": datetime.now(timezone.utc).isoformat(),
+                   "termsVersion": TERMS_VERSION}
         db.save(row["songKey"], status="approved" if decision == "approve" else "rejected",
                 proposal=row["proposal"], review=receipt)
         proposals.pop(review_id)

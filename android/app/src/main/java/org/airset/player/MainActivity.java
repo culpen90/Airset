@@ -166,7 +166,8 @@ public final class MainActivity extends Activity {
     }
 
     private static boolean isCreditSite(Uri uri) {
-        return (isHost(uri, "github.com") && "/culpen90/Airset/issues/new".equals(uri.getPath()))
+        return (isHost(uri, "github.com") && ("/culpen90/Airset/issues/new".equals(uri.getPath())
+                || "/culpen90/Airset/blob/v1.1.2/catalog/LICENSE.md".equals(uri.getPath())))
                 || isHost(uri, "discogs.com") || isHost(uri, "creativecommons.org") || isHost(uri, "archive.org")
                 || isHost(uri, "incompetech.com") || isHost(uri, "npr.org")
                 || isHost(uri, "freemusicarchive.org") || isHost(uri, "chriszabriskie.com");

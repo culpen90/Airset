@@ -6,7 +6,7 @@ from pathlib import Path
 from catalog_worker.__main__ import process
 from catalog_worker.database import Database
 from catalog_worker.discogs import tracks
-from catalog_worker.reviews import apply, ATTEST
+from catalog_worker.reviews import apply, ATTEST, GRANT, review_form
 
 
 def release(release_id=17, title="A Song"):
@@ -15,7 +15,7 @@ def release(release_id=17, title="A Song"):
 
 
 def issue(review_id, number=1, decision="approve", user_type="User"):
-    return {"title": f"Airset review: {decision} {review_id}", "number": number, "body": ATTEST,
+    return {"title": f"Airset review: {decision} {review_id}", "number": number, "body": ATTEST + "\n" + GRANT,
             "user": {"login": "listener", "type": user_type}}
 
 
@@ -42,7 +42,7 @@ class CatalogTests(unittest.TestCase):
             draft = {"reviewId": "f" * 32, "title": "A Song"}
             db.save("a" * 64, status="pending", proposal=draft)
             ticket = issue(draft["reviewId"])
-            apply(db, [{**ticket, "body": ATTEST.replace("[x]", "[ ]")}, issue(draft["reviewId"], user_type="Bot"),
+            apply(db, [issue(draft["reviewId"], user_type="Bot"),
                        {**ticket, "performed_via_github_app": {"name": "example"}},
                        {**ticket, "pull_request": {}}, issue("0" * 32)])
             db.export(root / "bundle.js")
@@ -57,8 +57,57 @@ class CatalogTests(unittest.TestCase):
             approved = json.loads((root / "matches.json").read_text())
             self.assertEqual(len(approved), 1)
             self.assertEqual(approved[0]["review"]["issue"], 1)
+            self.assertEqual(approved[0]["review"]["termsVersion"], 1)
+            self.assertEqual(Database(root).records["b" * 64]["review"]["termsVersion"], 1)
             self.assertEqual(json.loads((root / "pending.json").read_text()), [])
             self.assertEqual(json.loads((root / "reviewers.json").read_text()), [{"login": "listener", "reviews": 2}])
+
+    def test_reviews_require_listening_and_both_grants_before_earning_credit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = Database(root)
+            for digit, decision in (("1", "approve"), ("2", "reject")):
+                key = digit * 64
+                draft = {"reviewId": digit * 32}
+                db.save(key, status="pending", proposal=draft)
+                ticket = issue(draft["reviewId"], decision=decision)
+                for body in (None, ATTEST, GRANT, ATTEST.replace("[x]", "[ ]") + "\n" + GRANT,
+                             ATTEST + "\n" + GRANT.replace("[x]", "[ ]"),
+                             ATTEST + "\n> " + GRANT, "```\n" + ticket["body"] + "\n```",
+                             ticket["body"].replace("culpen90", "anyone"),
+                             ticket["body"].replace("BY-NC", "BY"), ticket["body"].replace("v1", "v2")):
+                    with self.subTest(decision=decision, body=body):
+                        apply(db, [{**ticket, "body": body}])
+                        self.assertEqual(db.records[key]["status"], "pending")
+            db.export(root / "bundle.js")
+            self.assertEqual(json.loads((root / "reviewers.json").read_text()), [])
+            self.assertEqual(json.loads((root / "matches.json").read_text()), [])
+
+            # Edits to older forms can add the grant without making a duplicate issue.
+            edited = issue("2" * 32, decision="reject")
+            edited["body"] = "\r\n".join(review_form()["checks"]).replace("[ ]", "[X]")
+            apply(db, [edited])
+            self.assertEqual(Database(root).records["2" * 64]["status"], "rejected")
+
+    def test_export_keeps_existing_receipts_and_bundles_the_current_unchecked_form(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = Database(root)
+            original = {"login": "culpen90", "issue": 1}
+            db.save("a" * 64, status="approved", proposal={"title": "</script>"}, review=original)
+            db.export(root / "bundle.js")
+            self.assertEqual(json.loads((root / "matches.json").read_text())[0]["review"], original)
+            script = (root / "bundle.js").read_text()
+            self.assertNotIn("</script>", script)
+            self.assertIn("CC BY-NC 4.0", script)
+            form = next(line for line in script.splitlines() if line.startswith("window.AirsetReviewForm = "))
+            self.assertEqual(json.loads(form.split(" = ", 1)[1][:-1]), review_form())
+            bundled = Path(__file__).parents[1] / "web" / "matches.js"
+            self.assertIn(form, bundled.read_text().splitlines())
+
+    def test_documented_upgrade_for_old_forms_matches_the_worker(self):
+        readme = Path(__file__).parents[1] / "README.md"
+        self.assertIn(GRANT, readme.read_text().splitlines())
 
     def test_duplicate_approval_issues_close_after_one_persisted_vote(self):
         from unittest.mock import call, patch

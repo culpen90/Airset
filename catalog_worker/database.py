@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from .reviews import review_form
+
 
 def write(path, content):
     if path.exists() and path.read_text(encoding="utf-8") == content:
@@ -63,4 +65,7 @@ class Database:
         write(self.root / "reviewers.json", array([{"login": login, "reviews": n} for login, n in
                                                   sorted(scores.items(), key=lambda v: (-v[1], v[0]))]))
         # Mac bundles inline scripts. Escaping '<' also handles literal HTML inside track titles.
-        write(bundle, "window.AirsetMatches = " + array(approved).rstrip().replace("<", "\\u003c") + ";\n")
+        script = ("// Original catalog data by Airset and contributors · CC BY-NC 4.0 · see termsUrl for scope.\n"
+                  "window.AirsetReviewForm = " + encode(review_form()) + ";\n"
+                  "window.AirsetMatches = " + array(approved).rstrip() + ";\n")
+        write(bundle, script.replace("<", "\\u003c"))
