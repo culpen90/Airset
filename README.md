@@ -35,6 +35,12 @@ Anyone can copy, analyze, adapt and share Airset’s original algorithm-generate
 
 **Only [culpen90](https://github.com/culpen90) has separate commercial permission** for the combined catalog. Reviewers keep their rights in their own contributions. The [data terms and example credit](catalog/LICENSE.md) explain what is covered. The grant excludes the software, media, artwork, third-party metadata and private libraries.
 
+## Run the algorithm yourself
+
+Anyone may run or modify the [catalog worker](catalog_worker/), including for a paid service. **Every run must return its fresh catalog results to Airset**, whether commercial or noncommercial. Once submitted, you may use your own independently generated results commercially. This permission does not extend to the shared catalog or other contributors’ results.
+
+Read the [worker license](catalog_worker/LICENSE.md) and [setup and submission guide](catalog_worker/README.md). The worker submits a public GitHub issue under your account, including unsuccessful search results. It keeps unconfirmed results for retry. Airset validates submissions and sends new matches to human review.
+
 ## Shared catalog
 
 The [catalog workflow](.github/workflows/catalog.yml) runs in bounded batches on a standard Ubuntu runner. It requests a run every five minutes on this public repository. GitHub may delay scheduled jobs. One worker at a time writes to the default branch. The repo contains metadata, scores, timestamps, review decisions and processing checkpoints. The apps resolve the media from its source at playback.
@@ -59,13 +65,12 @@ node --test tests/*.test.cjs
 
 The Mac build uses Xcode’s Swift 6 toolchain, Python 3, CMake and the standard macOS packaging tools. It downloads and verifies the pinned resolver and JavaScript runtime on the first build. The Android build uses JDK 17, Android SDK 36, Python 3.11 and the included Gradle wrapper. It packages Python and the stream resolver into the APK. The Android script reuses its signing key under `~/.android/airset-signing`. Retain this directory for compatible app updates. An existing keystore can be selected via `AIRSET_KEYSTORE` and `AIRSET_STORE_PASSWORD`, with the key alias `airset`.
 
-To run one catalog batch locally, install FFmpeg (including ffprobe), then run the following from the repository root. The worker uses Python 3.11–3.14 and a local cache for its verified audio model. The app itself runs without these build dependencies.
+To test the worker locally, install FFmpeg (including ffprobe), then run the following from the repository root. Tests use fixtures and submit nothing. The worker uses Python 3.11–3.14 and a local cache for its verified audio model. The app itself runs without these build dependencies.
 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r catalog_worker/requirements.txt
-python -m catalog_worker run --count 5
 python -m unittest discover -s tests
 ```
 

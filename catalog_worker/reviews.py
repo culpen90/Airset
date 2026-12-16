@@ -46,6 +46,10 @@ def apply(db, issues):
         row = proposals.get(review_id)
         if not row or row["status"] != "pending":
             continue
+        contributor = row["proposal"].get("contribution")
+        if contributor and (contributor["userId"] == user.get("id")
+                            or contributor["login"].casefold() == user["login"].casefold()):
+            continue
         already_used = any(r.get("review", {}).get("issue") == issue["number"] for r in db.records.values())
         if already_used:
             continue
@@ -58,17 +62,20 @@ def apply(db, issues):
 
 
 def collect(db):
+    from . import contributions
     # Read oldest submissions first. A failing push leaves the issue open for the next job.
     page = 1
     while True:
         batch = github(f"issues?state=open&sort=created&direction=asc&per_page=100&page={page}")
         apply(db, batch)
+        contributions.collect(db, batch)
         if len(batch) < 100:
             return
         page += 1
 
 
 def close_recorded(db):
+    from . import contributions
     # Only called after a successful Git push. Recover even if the previous job died after pushing.
     recorded = {r["proposal"]["reviewId"] for r in db.records.values() if "review" in r}
     page, numbers = 1, []
@@ -77,6 +84,8 @@ def close_recorded(db):
         for issue in batch:
             match = TITLE.fullmatch(issue.get("title") or "")
             if match and "pull_request" not in issue and match[2] in recorded:
+                numbers.append(issue["number"])
+            elif (rows := contributions.parse(issue)) and contributions.receipt_path(db, rows).is_file():
                 numbers.append(issue["number"])
         if len(batch) < 100:
             break

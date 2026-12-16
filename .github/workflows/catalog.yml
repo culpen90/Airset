@@ -14,9 +14,11 @@ jobs:
       github.repository == 'culpen90/Airset' && github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       (github.event_name != 'issues' ||
        (github.event.issue.state == 'open' && github.event.issue.user.type == 'User' && !github.event.issue.performed_via_github_app &&
-        (startsWith(github.event.issue.title, 'Airset review: approve ') || startsWith(github.event.issue.title, 'Airset review: reject ')) &&
-        contains(github.event.issue.body, '- [x] I checked the recording and its proposed audio cuts.') &&
-        contains(github.event.issue.body, '- [x] I license my review under CC BY-NC 4.0 and grant commercial use only to culpen90 ')))
+        ((startsWith(github.event.issue.title, 'Airset data v1: ') &&
+          startsWith(github.event.issue.body, '- [x] I accept the [Airset worker license v1]')) ||
+         ((startsWith(github.event.issue.title, 'Airset review: approve ') || startsWith(github.event.issue.title, 'Airset review: reject ')) &&
+          contains(github.event.issue.body, '- [x] I checked the recording and its proposed audio cuts.') &&
+          contains(github.event.issue.body, '- [x] I license my review under CC BY-NC 4.0 and grant commercial use only to culpen90 ')))))
     concurrency:
       group: airset-catalog-writer
       queue: max
@@ -36,7 +38,7 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: catalog_worker/requirements.txt
-      - name: Read human decisions
+      - name: Read human decisions and validate worker contributions
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m catalog_worker review

@@ -76,11 +76,13 @@ class Seen:
 
 
 class Sources:
-    def __init__(self, db, adapters=None):
+    def __init__(self, db, adapters=None, *, sources=None):
         if adapters is None:
             from . import musicbrainz, openmusic
             adapters = {"discogs": discogs.RandomFeed(), "musicbrainz": musicbrainz.RandomFeed(),
                         "openmusic": openmusic.RandomFeed()}
+        if sources:
+            adapters = {name: adapter for name, adapter in adapters.items() if name in sources}
         self.adapters = adapters
         names = list(adapters)
         random.shuffle(names)
