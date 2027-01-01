@@ -1,1 +1,1 @@
-{"discogs":{"lastSampledAt":"2027-01-01T10:49:49+00:00"},"musicbrainz":{"lastSampledAt":"2027-01-01T10:49:37+00:00"},"openmusic":{"lastSampledAt":"2027-01-01T10:49:48+00:00"}}
+{"discogs":{"lastSampledAt":"2027-01-01T18:39:58+00:00"},"musicbrainz":{"lastError":"RateLimit","lastSampledAt":"2027-01-01T18:39:53+00:00","retryAfter":1798828799},"openmusic":{"lastError":"URLError","lastSampledAt":"2027-01-01T18:38:25+00:00","retryAfter":1798829021}}
